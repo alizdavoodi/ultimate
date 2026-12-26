@@ -5,5 +5,6 @@
 	"title": "Unread",
 	"description": "An agent marks an answer as meant for you and says why: a number until you have seen it. A line in each chat shows where what is new for you begins.",
 	"icon": "forum",
-	"requires": ["pi.preferences", "pi.sessions", "pi.transcript", "ultimate.agent"]
+	"requires": ["pi.preferences", "pi.sessions", "pi.transcript", "ultimate.agent"],
+	"default": "off"
 }

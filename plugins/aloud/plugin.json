@@ -5,5 +5,6 @@
 	"title": "Read aloud",
 	"description": "A button under an answer that reads it with a voice of this device.",
 	"icon": "chat_bubble",
-	"requires": ["pi.transcript"]
+	"requires": ["pi.transcript"],
+	"default": "off"
 }

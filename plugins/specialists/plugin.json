@@ -5,5 +5,6 @@
 	"title": "Specialists",
 	"description": "Agents that use what @ultimate built in a project: each from one file in the repository, with its own skills, tools and memory, and as many chats as you like.",
 	"icon": "star",
-	"requires": ["pi.sessions", "ultimate.agent"]
+	"requires": ["pi.sessions", "ultimate.agent"],
+	"default": "off"
 }

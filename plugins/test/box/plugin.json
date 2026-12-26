@@ -4,5 +4,6 @@
 	"version": "0.0.0",
 	"title": "Box",
 	"description": "The tests' other machine.",
-	"requires": ["pi.environments"]
+	"requires": ["pi.environments"],
+	"default": "off"
 }

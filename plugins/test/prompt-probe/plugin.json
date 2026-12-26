@@ -3,5 +3,6 @@
 	"name": "ultimate-test.prompt-probe",
 	"version": "0.0.0",
 	"title": "Prompt",
-	"description": "A plugin of the tests: what a session's agent was told."
+	"description": "A plugin of the tests: what a session's agent was told.",
+	"default": "off"
 }
