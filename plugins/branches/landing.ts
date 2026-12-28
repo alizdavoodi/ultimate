@@ -1,14 +1,15 @@
 // The lander: one submission at a time per repository, as a job that runs again after a crash or a reload. Git's real
-// state is read before each step, and only the last step, a fast-forward to the merge it made, touches the target.
+// state is read before each step, and only the last step, a fast-forward to the merge it made, touches the target. A
+// check a reload cut off runs on, and the next run goes on with it.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Ctx, PiRoamPrincipal, SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { processLock } from "@earendil-works/pi-roam/v1/server";
-import { git, tipOf } from "../shared/git.ts";
+import { answer, git, tipOf } from "../shared/git.ts";
 import { type Approval, digestOf, NOBODY } from "./approval.ts";
 import { line, plain } from "./asking.ts";
-import { endLeftover, runCommand } from "./command.ts";
+import { endLeftover, lastingAt, runCommand } from "./command.ts";
 import { type Check, type Outcome, type Step, type SubmissionId, unnamedLanding } from "./contract.ts";
 import { addWorktree, fastForward, isIn, mergeInto, push, removeWorktree } from "./git.ts";
 import { whileMoving } from "./landing-lock.ts";
@@ -43,11 +44,19 @@ export type Landing = {
 	readonly setup: readonly string[];
 	/** The remote the target is pushed to afterwards; empty: none. */
 	readonly push: string;
+	/** Run in `folder` after that; empty: none. */
+	readonly after: string;
 };
 
 /** How a landing ended; a failure with the end of a command's output, if one ran. */
 export type Landed =
-	| { readonly kind: "landed"; readonly commit: string; readonly push: Outcome["push"] }
+	| {
+			readonly kind: "landed";
+			readonly commit: string;
+			readonly push: Outcome["push"];
+			/** Why the command after it failed, with the end of its output; empty: it ran, or there is none. */
+			readonly after?: string;
+	  }
 	| { readonly kind: "failed"; readonly reason: string; readonly output: string };
 
 /** What an owner was asked and said about a submission, if one has to be, and what they would be asked now. */
@@ -93,6 +102,9 @@ const planOf = ({ checks, push }: Landing): Planned[] => [
 	...(push === "" ? [] : [stepOf("push")]),
 ];
 
+/** How long the command after a landing may run, in minutes: it holds up the next landing. */
+const AFTER_MINUTES = 10;
+
 type Failed = Extract<Landed, { kind: "failed" }>;
 const failed = (reason: string, output = ""): Failed => ({ kind: "failed", reason, output });
 
@@ -101,7 +113,9 @@ export async function landAll(queue: Queue, ctx: Ctx<PiRoamPrincipal>): Promise<
 	for (let landing = await queue.next(ctx); landing; landing = await queue.next(ctx)) {
 		let landed: Landed | undefined;
 		try {
-			landed = await withLander(landing, ctx, () => landAndPush(landing!, queue, ctx));
+			landed = await withLander(landing, ctx, async () =>
+				afterwards(landing!, await landAndPush(landing!, queue, ctx), ctx),
+			);
 		} catch (error) {
 			if (ctx.abortSignal?.aborted) throw error;
 			landed = failed(wordsOf(error));
@@ -129,6 +143,19 @@ export async function withLander<T>(
 
 /** The worktree landings of a repository are tried in. */
 export const integrationIn = (root: string) => join(root, "landing");
+
+/**
+ * Runs the owner's command after `landed`, in the repository's folder, where git just moved the files. A run after a crash
+ * may run it again. Its failure leaves the landing as it is.
+ */
+async function afterwards(landing: Landing, landed: Landed | undefined, ctx: Ctx<PiRoamPrincipal>) {
+	if (landed?.kind !== "landed" || landing.after === "") return landed;
+	const signal = ctx.abortSignal ?? new AbortController().signal;
+	const pidFile = join(landing.root, "after.pid");
+	await endLeftover(pidFile);
+	const ran = await runCommand(landing.after, { cwd: landing.folder, pidFile, signal, minutes: AFTER_MINUTES });
+	return ran.ok ? landed : { ...landed, after: `${ran.reason}${ran.output && `\n\n${ran.output.slice(-1_500)}`}` };
+}
 
 /** Lands `landing`, then pushes the target if the owner wants that; a push that fails leaves it landed. */
 async function landAndPush(landing: Landing, queue: Queue, ctx: Ctx<PiRoamPrincipal>): Promise<Landed | undefined> {
@@ -183,7 +210,6 @@ async function land(landing: Landing, queue: Queue, ctx: Ctx<PiRoamPrincipal>): 
 	const { submission, commit, target, folder, common, root } = landing;
 	const signal = ctx.abortSignal ?? new AbortController().signal;
 	const pidFile = join(root, "landing.pid");
-	await endLeftover(pidFile);
 	// Moved already, by a run cut off before it could record it, or by hand.
 	if (landing.merged !== "" && (await isIn(folder, landing.merged, target, signal))) return landing.merged;
 	if (await isIn(folder, commit, target, signal)) return commit;
@@ -193,30 +219,40 @@ async function land(landing: Landing, queue: Queue, ctx: Ctx<PiRoamPrincipal>): 
 		const look = await lookAt(landing, queue, ctx);
 		if (look === "unagreed") await queue.hold(submission, ctx);
 		if (look !== "clear") return undefined;
-		if (!(await queue.step(submission, "preparing", "", ctx))) return undefined;
-		await log.begin(submission, planOf(landing), ctx);
-		await log.at(submission, stepOf("prepare"), ctx);
 		const base = await tipOf(folder, target, signal);
-		const unprepared = await prepare(landing, integration, base, pidFile, signal, async (command) => {
-			await log.at(submission, stepOf("setup", command), ctx);
-			return (output) => log.said(submission, output, ctx);
-		});
-		if (unprepared !== undefined) return unprepared;
-		if (!(await queue.step(submission, "merging", "", ctx))) return undefined;
-		await log.at(submission, stepOf("merge"), ctx);
-		const closed = await queue.closed(landing, ctx);
-		const conflicts = await mergeInto(integration, commit, messageOf(landing, closed), signal);
-		if (conflicts.length > 0)
-			return failed(
-				`it conflicts with ${target} in ${conflicts.join(", ")}. Merge ${target} into your branch, resolve the conflicts, commit and submit again`,
-			);
-		const merged = await git(integration, ["rev-parse", "HEAD"], signal);
+		const going = await goingOn(landing, { pidFile, integration, base }, signal);
+		// What the merge under way says of the branch: words, or none (`messageOf`).
+		const closed = going?.closed ?? (await queue.closed(landing, ctx));
+		let merged = going?.merged ?? "";
+		if (going === undefined) {
+			if (!(await queue.step(submission, "preparing", "", ctx))) return undefined;
+			await log.begin(submission, planOf(landing), ctx);
+			await log.at(submission, stepOf("prepare"), ctx);
+			const unprepared = await prepare(landing, integration, base, pidFile, signal, async (command) => {
+				await log.at(submission, stepOf("setup", command), ctx);
+				return (output) => log.said(submission, output, ctx);
+			});
+			if (unprepared !== undefined) return unprepared;
+			if (!(await queue.step(submission, "merging", "", ctx))) return undefined;
+			await log.at(submission, stepOf("merge"), ctx);
+			const conflicts = await mergeInto(integration, commit, messageOf(landing, closed), signal);
+			if (conflicts.length > 0)
+				return failed(
+					`it conflicts with ${target} in ${conflicts.join(", ")}. Merge ${target} into your branch, resolve the conflicts, commit and submit again`,
+				);
+			merged = await git(integration, ["rev-parse", "HEAD"], signal);
+		}
 		let behind = false;
-		for (const { command: check, minutes } of landing.checks) {
-			if (!(await queue.step(submission, `checking: ${check}`, "", ctx))) return undefined;
-			await log.at(submission, stepOf("check", check), ctx);
+		for (const [index, { command: check, minutes }] of landing.checks.entries()) {
+			if (going !== undefined && index < going.check) continue;
+			if (going?.check !== index) {
+				if (!(await queue.step(submission, `checking: ${check}`, "", ctx))) return undefined;
+				await log.at(submission, stepOf("check", check), ctx);
+			}
+			// A reload of this plugin leaves it running, for the next run to go on with (`goingOn`).
+			const lasting = { about: JSON.stringify({ submission, base, merged, closed, check: index }) };
 			const ran = await whileAt(base, landing, signal, (either) =>
-				runCommand(check, { cwd: integration, pidFile, signal: either, minutes }),
+				runCommand(check, { cwd: integration, pidFile, signal: either, minutes, lasting }),
 			);
 			if (ran === undefined) {
 				behind = true;
@@ -249,6 +285,34 @@ async function land(landing: Landing, queue: Queue, ctx: Ctx<PiRoamPrincipal>): 
 		return typeof ended === "string" ? undefined : ended;
 	}
 	return failed(`${target} moved during each of ${ATTEMPTS} attempts. Submit again`);
+}
+
+/**
+ * Where a run cut off by a reload left `landing`: the merge it checks and the check under way, still running. Anything
+ * else left running from before is ended.
+ */
+async function goingOn(
+	{ submission, checks }: Landing,
+	{ pidFile, integration, base }: { pidFile: string; integration: string; base: string },
+	signal: AbortSignal,
+): Promise<{ merged: string; closed: boolean; check: number } | undefined> {
+	const left = lastingAt(pidFile);
+	let about: { submission?: string; base?: string; merged?: string; closed?: boolean; check?: number } = {};
+	try {
+		about = JSON.parse(left?.about ?? "{}");
+		// biome-ignore lint/plugin/silent-catch: a note an older run left in another shape is no run to go on with: it is ended below.
+	} catch {}
+	const { merged = "", closed = false, check = -1 } = about;
+	const same =
+		left !== undefined &&
+		about.submission === submission &&
+		about.base === base &&
+		checks[check]?.command === left.command &&
+		existsSync(integration) &&
+		(await answer(integration, ["rev-parse", "--verify", "--quiet", "HEAD"], signal)) === merged;
+	if (same) return { merged, closed, check };
+	await endLeftover(pidFile);
+	return undefined;
 }
 
 /**

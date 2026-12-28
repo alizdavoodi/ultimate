@@ -3,12 +3,13 @@
 Agents that use what @ultimate built in a project, each for one kind of work: a designer for the parts your tool prints, a filmmaker for the engine it renders with. Each comes from one file in the repository and has its own
 skills, tools and memory, a row in the sidebar, and as many chats as you like.
 
-**@ultimate builds, specialists use.** When one lacks something, it asks @ultimate, which has it built and tells that chat.
+**@ultimate builds, specialists use.** When one lacks something, it asks @ultimate, which has it built and tells that chat. What is another specialist's work it asks that one for. For @ultimate they are a tool belt: what you ask it for that is one's work, it gives to that one, in a chat you find under its row.
 
 ## For people
 
 - **Get one:** tell @ultimate what you would use it for. It becomes a file in the repository and lands like any change. A few seconds later its row stands below what works for @ultimate.
 - **Start a chat** with the + of its row, for each piece of work one. The newest five show, and every one that needs you or has something new; "more" shows the rest. A chat is a session like any other: rename it, archive it, make it Private.
+- **A chat starts with a card:** its sign and name, what it is for, that what it lacks it asks @ultimate for, and what it was given (its system prompt's parts, its tools and skills, the project memory), folded. Its tab has its sign.
 - **"Ask @ultimate to build"**, below its message box, has it say what is missing. It also does that by itself. @ultimate builds what it asks for **without asking you first** and says so in a line in its own chat. A rule of
   the project still holds, such as that a visible change needs your yes before it lands.
 - **Its page**, a press on its row: what it has, its text, and what it remembers, where Editors can delete a memory.
@@ -33,21 +34,37 @@ what it is for, its measures, what was tried. Read `designs/hardware.md` first.
 ```
 
 - **The file's name is what it is known by for good:** small letters, digits and dashes, a letter first, at most 40. Its chats and its memory belong to that name, so change `name`, not the file's.
-- **`name`:** what people read, at most 24 characters. Left out, it is the file's name.
+- **`name`:** what people read, at most 24 characters. Left out, it is the file's name, so a file whose name is longer needs it.
 - **`description`:** what it is for, in a line of at most 200 characters without `<` or `>`. The sidebar cuts it after about 25.
 - **`sign`:** `star` (left out), `pen`, `film`, `cube`, `game`, `music`, `camera`, `book`, `chart`, `code`, `globe` or `wrench`.
 - **`family`:** the model family its new chats start on, `review`, `fast`, `tiny` or `design` ([crew](../crew/README.md#model-families)). Left out, or where none is set, they start as new sessions of the project do.
-- **`skills`:** the names of the skills it is told of. Others aren't listed to it. One that isn't found is named to it as missing.
-- **`tools`:** any of `read`, `bash`, `write`, `edit`, and tool groups by the name agents see, such as `mcp__printer` or `pi__canvas__board`: all of a group or none. It gets none that a session of the project wouldn't have.
+- **`skills`:** the names of the skills it is told of, of those the project's agents get: the repository's `.pi/skills/` and `.agents/skills/` ([setup](../setup/README.md#skills)). A skill for it alone goes
+  there too, named only here; the project's other agents see it listed. Others aren't listed to it. One that isn't found is named to it as missing. Its context's details say which it has.
+- **`tools`:** any of `read`, `bash`, `write`, `edit`, and tool groups by the name agents see, such as `mcp__printer` or `pi__canvas__board`, or
+  single tools of a group ([below](#single-tools-of-a-group)). It gets none that a session of the project wouldn't have. One that isn't found is named to it as missing.
 - **`writes`:** folders from the repository's top, in which `write` and `edit` work and whose files it may commit. Never the whole repository, and none that starts with a dot. Left out: none.
-- **The text:** what it does and how, what to read first, what a finished piece looks like. Say it where a skill tells its agent to build what is missing: this one asks for it instead.
+- **The text:** what it does and how, what to read first, what a finished piece looks like. Where people see or wait for its work, how it should look and how they learn that a piece is done, such as a note in their Inbox; without that line it leaves them a note there. Say it where a skill tells its agent to build what is missing: this one asks for it instead.
 - **Limits:** the first 20 files by name, 20,000 bytes each. No other fields, each on one line.
 
 **It counts as it landed last.** A file with a fault says so on its row and its page, and its chats and new ones go on with the last good version. Once the file is gone, chats and memory stay, and no new chat starts; a file of
 that name brings it back.
 
-**Every one also has** scripts, the questions to people, its own memory, the project's memory to read, the project's `AGENTS.md`, what was said in its chat before a summary, and the way to @ultimate. A tool of a server that connects later
+**Every one also has** scripts, the questions to people, its own memory, the project's memory to read, the project's `AGENTS.md`, what was said in its chat before a summary, the way to @ultimate, and the way to the project's other specialists. A tool of a server that connects later
 comes with its next request.
+
+### Single tools of a group
+
+Name single tools where a group can do more than the work needs, such as a server that searches the web and also manages keys and bills:
+
+```md
+tools: read, mcp__acme__web_search, mcp__acme__web_fetch
+```
+
+- **The full name, letter by letter,** as a script calls it after `tools.`. Of a large group `api("mcp__acme")` lists only what follows `mcp__acme__`.
+- **It has those alone.** It is told of them, a search for tools shows it no others, and a call of any other is refused. A helper it starts with the whole group sees the others, and is refused them too.
+- **A name gives nothing that only starts like it:** `mcp__acme__get` doesn't give `mcp__acme__get__all`. Only where a plugin named a whole group just like another group's tool, that name gives both.
+- **It may still read of the others,** in what the server says of itself. Its calls go out with the server's one sign-in: the limit is the session's, the server doesn't know it.
+- The group named too gives all of it.
 
 ## What a chat is about
 
@@ -68,7 +85,7 @@ from them what helps it use the tool.
 
 | | |
 | --- | --- |
-| Only the tools its file names | the server and the session refuse others, in threads and to helpers too |
+| Only the tools its file names | the session refuses others, in threads and to helpers too |
 | `write` and `edit` only in its folders | refused elsewhere, also through a link |
 | Other files, by `bash` | **only asked.** With `bash` it can change and read whatever your user can, as every agent with a shell |
 | That it asks @ultimate instead of building | only asked |
@@ -99,6 +116,32 @@ Deleting the project's thing "Specialists" deletes what all of them remember.
 
 What it asks arrives in @ultimate's chat in the agent's own name, never as a person's word: it opens nothing that needs somebody's own words. Everyone who can open @ultimate's chat reads it; the chat's name shows only to who may open that one. When it is
 built, @ultimate writes to the chat, which wakes it. That @ultimate remembers to is asked, not enforced.
+
+## Asking another specialist
+
+Where a project has more than one, each can ask the others with its tool `ask_specialist`: the film specialist asks the picture specialist for a texture, which makes it and answers with the file's path. Its file
+needs no line for it. It is told who the others are, by their name and `description`.
+
+- **It goes to that specialist's chat about a subject,** a name such as the piece's folder: the newest one about it that isn't Private and in which everybody behind the question may write, else a new one, called by
+  the subject. Its first entry is the question, in the asking agent's name, never as a person's word, with the way back to the chat it came from; that chat's name shows only to who may open it.
+- **The answer comes back by itself** into the asking chat, as a card with the way to the other chat, and wakes its agent. So does what came of it otherwise: it asked people there something first, failed, was stopped,
+  archived or deleted. The asked one works with its own tools, as for a person.
+- **Only for a person's own message.** It may ask while its run answers a person's message, their answer to a question or their automation, never for a message of another agent, nor once that answer woke it: two agents never keep each
+  other going, and nobody gets work done that no person asked for. A run may ask several. Work @ultimate gave it counts as the message of the person behind it (below), once: the one it asks can't ask on.
+- **Never more than those behind it may:** each person whose words the run goes by (as `ultimate.automations` counts them) has to be able to write in the chat it goes to. A new chat needs each of them to be an
+  Editor in the project, as starting one by hand does. Somebody who reads the asking chat but couldn't open the asked one, as a guest of that one chat, stops it: else they would read its answer.
+- **Who reads it:** everyone who can open the asked chat reads the question, also from a Private chat: the agent is told so. Files go by their path, in the project's folder on the same machine.
+
+The refusal says why, in the asking chat's steps.
+
+## @ultimate gives one work
+
+When you ask @ultimate for something that is a specialist's work, or that its building needs, it gives it to that specialist with its tool `task`, the same way one specialist asks another: in its chat about a subject, a new one in your name where none will do. The chat stands under the
+specialist's row like any you started; read along and write in it. Its first entry is @ultimate's text, in @ultimate's name: a person's word only where it quotes them with their name. What came of it comes back into @ultimate's chat by itself and
+wakes it, as above. The same subject again goes to the same chat, so @ultimate goes on talking to it there.
+
+- **Only while it answers your own message,** your answer to its question or your automation: never for a report or another agent's message. The rules above hold for each person behind it: who may write in the chat, the Editor role for a new one, no Private chat, and nobody who reads @ultimate's chat may be left out of the asked one.
+- **The watchdog** treats such a chat as every session of the project: @ultimate hears of it when it hangs.
 
 ## Who may do what
 
@@ -174,5 +217,6 @@ Don't name `ultimate.specialists` under `requires`: your plugin works without it
 
 ## How it works
 
-`follow.ts` looks every few seconds what landed and keeps each file's last good version. A chat is a session whose row in `chats` says which one it is. `worker.ts` filters that session's tools in Durable's own agent document, so the filter outlives a
+`follow.ts` looks every few seconds what landed and keeps each file's last good version. A chat is a session whose row in `chats` says which one it is. A question to another specialist is a job on the server (`asking.ts`) that waits, also across a restart, until Pi Roam's record of that input names the answer that settled it, read on the asked
+chat's process (`../shared/answer-of.ts`, which `ultimate.crew` uses for messages people send to other agents). `worker.ts` filters that session's tools in Durable's own agent document, so the filter outlives a
 restart, asks again at each call, and wraps the prompt's sections by their names: if Pi Roam or `ultimate.crew` renames one, its own text is back and nothing breaks.

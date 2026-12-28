@@ -4,16 +4,17 @@ The sidebar, the tabs, the colours and the type of Ultimate in Pi Roam's own pag
 
 ## The sidebar
 
-- **A project is a tree.** @ultimate stands on top, its *coordinators* (the agents of branches, `ultimate.branches`) hang below it, and everybody's helpers (subagents) stand one step further in. Then come your own
-  sessions, and at the end, folded, what landed and what was concluded without landing: the same rows, the newest five first. One marked "kept" still has work nobody landed.
+- **A project is a tree.** @ultimate stands on top, the sessions people started there hang right below it, each a line in small type with its mark on the line, newest first (not at the least detail), then its *coordinators* (the agents of branches, `ultimate.branches`), and everybody's helpers (subagents) stand one step further in. At the end, folded, what landed and what was concluded without landing: the same rows, the newest five first. One marked "kept" still has work nobody landed.
 - **Only the project you are in is unfolded**, and it stands on top, below Ultimate and what is pinned; the others follow by when somebody last wrote or an agent last answered there, in the sessions you see. When you go to
   another project it unfolds, the one before folds, and everything glides to its new place in the same half second; the sidebar scrolls up, so far that the row you pressed stays in sight. A press in the sidebar counts for nothing
   meanwhile, so a double click can't hit another row. After Back, Forward or a reload, and with reduced motion, everything is in its place at once. On a page of no project the last one stays unfolded.
   The arrow in the place of a project's sign, on a phone the sign itself, unfolds another one or folds the current one, until you go to another project.
   Who doesn't want the order to change turns off "Current project on top" (your settings, Preferences, Appearance; for all your devices): then all stand by name, and the one you press stays where it is.
-- **A project's sign** is a small tile in a colour of its own with two letters of its name: those its first two words begin with. The colour is nowhere else. The one you are in has the stronger sign and the brighter name. The same sign stands on Home and, on a phone, in the status bar.
+- **A project's sign** is a small tile in a colour of its own with two letters of its name: those its first two words begin with. The colour is nowhere else. The one you are in has the stronger sign and the brighter name, and its name and @ultimate's row are one block: talking to the project is talking to its @ultimate. While either is open both are filled as an open row, while another of its rows is a little less. The same sign stands on Home and, on a phone, in the status bar.
   **An icon of your own** takes the letters' place: commit an SVG as `.pi/icon.svg` in the project's repository. It counts as it landed, within half a minute. Its shape shows in the letters' colour, whatever colours it has, so draw it on a
-  transparent ground; 20,000 bytes at most. With a file that can't be drawn the letters stay.
+  transparent ground of 15 x 15; 20,000 bytes at most. It may have plain shapes alone (`path`, `rect`, `circle` and the like): with anything else in it, or if it can't be drawn, the letters stay.
+  Ultimate draws one for a project it sets up, and another or none when you say so ([how](../branches/docs/project-icon.md)).
+- **@ultimate's row** is as a coordinator's: the wordmark ULTIMATE in purple where a label stands, its state beside it, and below it what it asks, how many are stuck, its age and the amber number. With nothing of that to say it is one line, as high as a coordinator's, its age and ⋯ at its end in the column of every row's end, the + before them. Its name, `@ultimate`, is the hover text and what one renames.
 - **A coordinator's row** is one line, also once it landed or was concluded: its label, what it does, its age; one from before there were labels has its title there. The title is the hover text, what a screen reader says, the head of its ⋯ menu on a phone, and what one renames. A second line stands there only while there is something to
   say: a question, why it is stuck, a test, the lander's step, another machine.
 - **Order in a project:** whoever needs you first, then who is stuck, then who works, then who is idle or waits, then what the lander has. While your pointer, finger or focus is in the sidebar, rows keep their places; 5 seconds
@@ -22,32 +23,45 @@ The sidebar, the tabs, the colours and the type of Ultimate in Pi Roam's own pag
 
   | Shown | Means |
   | --- | --- |
-  | an amber number, with bright words below the row | it waits for you: a question you can answer, a yes to a landing, something to do, a goal that needs you |
-  | `idle` and a blue dot after it | a new answer you haven't read; a finished branch has the dot after `landed`, `concluded` or `kept`. While somebody works, tests or lands, the word for that stays. If an agent marked the answer for you, quiet words below the row say why ([`ultimate.unread`](../unread/README.md)) |
+  | an amber number, with bright words below the row | it waits for you: a question you can answer, a yes to a landing, something to do, a goal that needs you. The question in one line; the Inbox has it whole |
+  | `idle` and a blue dot after it | a new answer you haven't read, or a note of its agent's; a finished branch has the dot after `landed`, `concluded` or `kept`. While somebody works, tests or lands, the word for that stays. If an agent marked the answer for you, quiet words below the row say why ([`ultimate.unread`](../unread/README.md)) |
   | `stuck`, red | nobody and nothing will move it: its run failed, it could not start, or it stopped and nobody took care of it for 10 minutes. It says why |
   | `asked someone else`, `asked an owner` | a question you can't answer |
   | `working`, `testing`, `idle` | it works; a test it started runs in the background, and the command stands there for who may read that chat; it rests |
   | `waits for …` | another branch has to land first |
   | `queued`, `landing` | the lander has it |
 
+- **One state at a time.** What you must answer comes first, then what it does, then what is new to read. Each row says it so, @ultimate's, a coordinator's and a session's, on a phone too; a pinned one has no line below, and a folded project counts the same way:
+
+  | Its session | Its state | Below it | At its end |
+  | --- | --- | --- | --- |
+  | works, and asks you | `working` | the question, in one line | the amber number |
+  | rests, asks you, and has news | none | the question, in one line | the amber number; the blue dot and why it is marked come once you answered |
+  | rests, and has news | `idle` and the blue dot | why it is marked, if it is | its age |
+  | works, and has news | `working` | nothing | its age; the blue dot once it rests |
+
 - **The lander** has a row of its own: what it does now, which step of how many (`3/5 checking: …`), how many wait, and when it last landed something. It opens the log of all landings.
 - **Helpers** show while they work, and, if they failed, for an hour or until their starter submitted. More than three of one starter, on a phone more than one, fold to a line.
-- **[Specialists](../specialists/README.md)** stand between what works for @ultimate and your own sessions, each with its sign on a tile, all in one colour. The + starts a chat, a press on the row opens its page. Below it stand its chats: the newest five, and every one
-  that needs you, works or has something new. The square on the tile says that it works in one of them.
+- **[Specialists](../specialists/README.md)** stand between what works for @ultimate and your own sessions, each with its sign on a tile, all in one colour. The + starts a chat, a press on the row opens its page. Below it its chats hang on a line from its tile, each a line in small type with its mark on the line:
+  the newest five, the one that is open, and every one that needs you, works or has something new. No hairline divides one specialist from the next. The square on the tile says that it works in one of them.
 - **Labels and colours:** each branch has two or three words in a colour, the same in the sidebar, on its tab and on cards, also once it landed or was concluded. No two open ones share a colour before all eight are taken; one
   that finished before there were colours is grey. A project's sign has a colour of its own; from the seventh project on they repeat.
 - **A purple square and a number** at the end of a project's name: how many agents work there now, @ultimate, coordinators, people's sessions, helpers and threads, folded or open. It counts the sessions you see in that
-  project, each by what its own row already says; who rests, waits, tests or is stuck, a pinned session and the lander, which is code, are not in it. While the project is folded, the amber number for all of it stands before that one, and a blue dot if an answer in it is marked for you.
+  project, each by what its own row already says; who rests, waits, tests or is stuck, a pinned session and the lander, which is code, are not in it. While the project is folded, the amber number for all of it stands after that one, or a blue dot if an answer in it is marked for you; with both, the dot is before the number.
+- **One column at the right edge:** ages and the last mark of each row end there, and a blue dot stands below the middle of a one-digit number. What there is for you is always the last, so it stays in its place when agents start or stop. A mark that isn't there takes no room. On a desktop ⋯ takes the last one's place under the pointer, on a phone it stands after them.
 - **Another machine:** what works on another one than this Pi's own says so with a small screen and the machine's name: a coordinator, also a finished one, a session, a helper that works elsewhere than its session, and below the
   project's name each machine its open branches and sessions work on now, folded or open. Work on this device says nothing. While a branch waits to start there because the machine does not answer, the screen is struck through and
   words say it. Otherwise nothing is said of whether it can be reached: Pi Roam doesn't know that for sure.
+- **The project's own plugins**, those neither Pi Roam's (`pi.`, `earendil.`) nor Ultimate's (`ultimate.`), have their things stand in an area of their own below the tree. Each is a row as the lander's: its own sign on a
+  tile tinted in the sign's colour, its name, and below it the line its plugin gives the row, if any. The ◇ in the sidebar's foot changes how much the other things show; these show at every level. At the least they are all that stands below the tree: no Agents, Goals or memory.
 - **Its repository on GitHub** is the last row of a project that has one there, and opens it in a new tab. It says `owner/name` where that fits whole, else the name alone, and whether it is private or public, if GitHub says so. Under the pointer stands the whole name.
-- **Project memory** opens from the menu of @ultimate's row. **New session** is the + beside Sessions.
-- **Ultimate**, the session above all projects, has one row on top, for owners.
+- **Project memory** opens from the menu of @ultimate's row. **New session** is the + on @ultimate's first line; at the least detail it is in that row's menu instead.
+- **Ultimate**, the session above all projects, has one row on top, for owners, with "Ultimate's memory" below it as a project has its Project memory, where the sidebar shows things.
+  Sessions started outside a project, with the + on its row or the one beside Search, hang on a line from its tile above that memory, as a project's below its @ultimate; at the least detail none of them shows. Its menu opens that memory too, and the Automations at the top of the Pi, which hold its "Compaction nudge" and have no row of their own.
 
 ## Tabs
 
-Over a chat of such a project: @ultimate first, with the project's name (a long one is cut; under the pointer it is whole), then its coordinators, then Pi Roam's own (Files, Changes). A coordinator gets its tab by itself, in the background. × closes the tab and stops nothing; it stays closed until you open that coordinator again. Once a branch landed or
+Over a chat of such a project: @ultimate first, with the project's name (a long one is cut; under the pointer it is whole), then its coordinators, then Pi Roam's own (Files, Changes). A side chat that is open has its tab after the coordinators, with @ultimate's U in grey, and a specialist's chat with the specialist's sign. A coordinator gets its tab by itself, in the background. × closes the tab and stops nothing; it stays closed until you open that coordinator again. Once a branch landed or
 was concluded its tab goes; if you were on it, you are at @ultimate, with what you had typed there and not sent.
 
 **On a phone** the tabs stand in the window's title bar, in one row with ☰ and your initial, on every session that has some. The one shown is always whole in sight, its name cut where it must be, and ⋯ closes it. While a coordinator is shown, @ultimate's tab has the project's name and the square alone. A lost connection, a plugin
@@ -58,8 +72,17 @@ that failed or waits to be applied, and other plugins' controls are behind your 
 - **The Pi's address** (`/`) opens what an owner chose under Preferences, This Pi, Start app. "Ultimate" opens the @ultimate you used last on this device, else the first you may open, else Pi Roam's start screen.
   On a Pi that `ultimate.setup` set up it is Ultimate's Home.
 - **Theme:** your choice in Pi Roam, else the device's. Fonts are Inter and JetBrains Mono.
-- **The Inbox** shows each request as a card, and what opens from it without a second frame (`inbox.css`). Its number and the dot at its way in are amber for what waits for you; news of automations alone is a blue dot. No session's row counts what stands in the Inbox alone. Scrollbars are thin on every page; behind an open sheet none shows.
+- **The Inbox** shows each request as a card, and what opens from it without a second frame (`inbox.css`). Each says first which project it comes from, by its sign and name, and who asks there: a coordinator by its label, also once it is finished, @ultimate, a specialist
+  by its sign, a session or an automation by its name. The Ultimate above all projects stands there without one. A helper and a side conversation ask as their session. Where both don't fit in a line, the label takes one of its own. Pi Roam's own line stays for what a person or a
+  plugin asks, for sessions outside projects, for a person's session that was archived, and where you have no role in the project.
+- **The way to the Inbox** in the sidebar's foot has an amber number of what waits for you there; news of automations and an agent's notes are a blue dot. That a branch stopped is in it, as the Inbox asks what to do; in the sidebar's rows that is `stuck` instead, so their numbers can add up to less.
+  A goal that waits for you is the other way round. No session's row counts what stands in the Inbox alone. Scrollbars are thin on every page; behind an open sheet none shows.
+- **Not available**, where an address leads to what you may not open or what is gone, is ours: its lock and title in one line, then why, and keys out. A finished branch's chat, archived 2 days after it finished ([branches](../branches/README.md#cleanup)), is named
+  by its label and title, says whether it landed or was concluded, and opens the chat that started it, mostly @ultimate. Anything else says what it may be (for one who isn't an owner: not shared with them, ask an
+  owner) and leads Home. Back stands beside them where there is a page to go back to. Pi Roam draws no app around that page, so the sidebar isn't there; it would need a change of Pi Roam's frame.
 - Ultimate's U stands for Pi Roam's mark, in the browser's tab too, whose name begins with the project's.
+- **Voice mode**, where the plugin `badlogic.voice` is installed ([its repository](https://github.com/badlogic/pi-roam-voice)): its microphone stays an icon, and once voice mode is on it is a key that was taken, framed and lightly filled in its phase's colour, with a square mark in place of the glowing orb (`voice.css`). Listening is the text's colour,
+  hearing you green, working and speaking Ultimate's (working pulses), an error red. The download is a line at the microphone's foot, an error's dot a square. Its setup sheet and settings take our look from Pi Roam's tokens by themselves.
 
 ## One look
 
@@ -73,8 +96,8 @@ Everything keeps to one measure, and the values are in `look.css`. A new part ta
   `prose-primary`, `heading-app-6`, `code-secondary`), so a style sheet names no size of its own; a field on a phone has 16 px, as a browser zooms into a smaller one. Mono is what the system reports: states, times, counts, paths. Sans is what somebody named or wrote. Wide capitals are the wordmark's alone: Ultimate's name in the sidebar, above its messages, in the head of the card that hands work to a coordinator, on the tab of the one above all projects and in the list behind ⋯, on its tile on Home and on the page Agents.
   What an agent wrote shows without Markdown's signs where it has one line (`unmarked` in `shared/first-words.ts`), and drawn as Markdown where it has more.
 - **Shapes:** a box has a corner of 4 px (`radius-small`), a mark one of 2. A circle is only a radio button, whose shape says that one can be chosen, and the blue dot of something unread, which everybody knows. Areas are flat, from edge to edge, with a hairline between them.
-- **Marks:** a small square is what somebody does now, in the colour of that state. A blue dot is something new to read, and an amber number what waits for you: nothing else has their colour. A tile is who works on the project: @ultimate's U, a coordinator's branch sign in its label's colour, the lander's; a specialist's sign; its square stands in the corner. A grey one is a helper's role. One full of its colour, without a square, is a project.
-  A session a person started has the square alone. A branch is its tile and beside or below it its label, the same in the
+- **Marks:** a small square is what somebody does now, in the colour of that state. A blue dot is something new to read, and an amber number what waits for you: nothing else has their colour. A tile is who works on the project: @ultimate's U, a coordinator's branch sign in its label's colour, the lander's; a specialist's sign; its square stands in the corner. A grey one is a helper's role, a grey U a side chat. One full of its colour, without a square, is a project.
+  A session a person started beside @ultimate, or beside the Ultimate above all projects, is a side chat: @ultimate's U in grey, a little smaller, as its row has one line. A specialist's chat has its mark on the line from the specialist's tile. A branch is its tile and beside or below it its label, the same in the
   sidebar, on its tab, on cards and above its coordinator's messages; in a line that opens with a sign of its own, as "Started" does, the label alone. The line that opens a message is one cell high: who speaks in 13 px, the role in 11 px mono.
 - **Signs in one column** look equally large: what is drawn counts, not the box around it (`even.tsx` measures it once for each icon, another plugin's too).
 - **Touch** (`touch.css`): what does something is a key. It stands 2 px high on an edge of its own colour and goes down when pressed; a choice that is taken stays down. Elanor's filled and framed buttons are keys by
@@ -94,7 +117,7 @@ its helpers are shown or counted to others. A machine's name comes from Pi Roam'
 
 ## How it works
 
-It replaces Pi Roam's `RailView`, `PaneTabBar`, `SessionStripView`, `CodingScreenTitle`, `TitleBarView` (a phone's in a browser; everywhere else Pi Roam's own is drawn) and `WorkingMark`; the rows are Pi Roam's own, with their menus, renaming, dragging and pinning. Colours, type and radii are values for Pi Roam's
+It replaces Pi Roam's `RailView`, `PaneTabBar`, `SessionStripView`, `CodingScreenTitle`, `TitleBarView` (a phone's in a browser; everywhere else Pi Roam's own is drawn) and `WorkingMark`; the rows are Pi Roam's own, with their menus, renaming, dragging and pinning. Around Pi Roam's `RailFootView`, `RowList` and `RequestSheet` it draws the Inbox's number and who asks. Colours, type and radii are values for Pi Roam's
 design tokens (`look.css`). If a part fails, Pi Roam's own shows until the page loads again.
 
 ## Limits
@@ -103,6 +126,8 @@ design tokens (`look.css`). If a part fails, Pi Roam's own shows until the page 
 - Two people can see a project in different colours, if they don't see the same projects.
 - Tabs, and rows Pi Roam draws (Pinned, projects without @ultimate), don't name a machine. One that is only reached by `ssh` from a command isn't known.
 - The installed app's name and icon, the page while it loads and the signed-out page stay Pi Roam's.
+- Who asks stands in the Inbox's rows by their props (`inbox-askers.tsx`), which Pi Roam doesn't promise. A request to run a sign-in for an automation names its session, not the automation.
+- Voice mode's look goes by `badlogic.voice`'s attributes: `data-voice` with the phase, `data-voice-button`, `data-voice-mute`, `data-phase` on the orb, `data-state` on the download's ring. If one changes there, that part is its own round, glowing orb again.
 - A Pi Roam update can break what goes by its names: the model of its sidebar, `data-*` attributes, message keys, the address of a helper's tab, the drawing of its mark. Mostly Pi Roam's own shows then.
 
 ## When it is off

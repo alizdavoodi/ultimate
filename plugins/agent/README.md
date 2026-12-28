@@ -9,8 +9,9 @@ summaries and restarts. A Pi can also have one such session above all projects, 
 - **Its model** is set under "Model families" in the settings (`ultimate.crew`), for the whole Pi or one project; without that it starts on the place's Session defaults. You can pick another in its chat.
 - **It sets how the project lands itself:** checks, setup commands, push, target ([setup](../setup/README.md#a-projects-repository-settings-by-its-ultimate)). The Repository's Settings show it.
 - **So it does** with the project's skills, session defaults and functions, and it puts a coordinator whose model fails on another one ([setup](../setup/README.md#a-projects-other-settings-and-a-coordinators-model-by-its-ultimate)).
+- **Skills of the project's own** are folders with a `SKILL.md` in the repository's `.pi/skills/`; @ultimate writes one through a branch like any change ([setup](../setup/README.md#skills)).
 - **Talk to it** as to any agent. Changes to files it hands to branches (`ultimate.branches`), questions and reviews to helpers (`ultimate.crew`).
-- **Project memory** is a page of its own: decisions, facts and lessons that no file holds, each with the conversation it was learned in. **Forget** deletes one for everyone.
+- **Project memory** is a page of its own, and the same list on its Settings page: decisions, facts and lessons that no file holds, each with the conversation it was learned in. **Forget** deletes one for everyone.
   To have something kept, say it: "Remember that we write British English."
 - **If its session is gone:** an archived one is restored from the note under the message box; a deleted one is made anew, and the memory stays.
 
@@ -18,7 +19,7 @@ summaries and restarts. A Pi can also have one such session above all projects, 
 
 @ultimate alone writes it, with the tool `remember`. Every session of the project has its index in the prompt and reads the rest with `memory`; subagents have neither.
 
-- A memory has a slug, a kind (decision, fact, lesson, archive), a line of at most 120 characters (refused only above 160) and a body of at most 2,000 (archive: 10,000). 150 fit.
+- A memory has a slug, a kind (decision, fact, lesson, archive), a line of at most 120 characters (refused only above 160) and a body of at most 2,000 (refused only above 2,500; archive: 10,000). 150 fit.
 - Several changes in one call apply together or not at all.
 - **Everyone who reads a session can read what an agent says or looks up there,** the memory included. Whoever may write to a session can ask its agent to read it out.
   So put no secrets into it.
@@ -45,10 +46,15 @@ stands for the namespaces that only change what agents get at a place; Ultimate 
 For the Pi's owners. It knows the whole instance, helps run it, and passes project work on to that project's @ultimate.
 
 - `ultimate.setup` makes it once there is a model. It then can't be removed; an owner can switch the plugins off.
-- It has a memory of its own, `overview` (what works, waits or failed anywhere), `set_up_project` (a project with its repository and @ultimate) and `repository_settings` (a project's checks, setup commands,
+- **Its memory has one more kind, taste:** how the owners like to work in every project (answers, tools, habits, where their code lives). Every project's @ultimate has those lines in its memory index, under "The owners' taste", reads them whole with `memory` (without the session they were learned in) and passes on in its briefs what a coordinator needs; a change reaches it as a note at its next run. So everyone who may read a project's @ultimate can read them, and its memory page says so. The other kinds stay the owners' alone; only Ultimate writes and only owners forget any of them. Its memory is in the sidebar under its row, and on its Settings page.
+- It has a memory of its own, `overview` (what waits for the owner, and a line a project; asked for it, one project whole, or only what works, waits or failed, across the Pi), and in code mode `ultimate__agent__global__set_up_project` (a project with its repository and @ultimate) and `…__repository_settings` (a project's checks, setup commands,
   push and target). The last two work only when an owner asks for it ([setup](../setup/README.md)).
+- **Each project's @ultimate writes to it** whenever that is worth it, with `ultimate__agent__standing__report`: work done or failed, something for the owner or another project. Each message wakes it, several in a row too; it answers only where needed.
+  Pi Roam lets nobody else start with its Private session: they may only answer a message of its. Who may write to that @ultimate counts there as `ultimate.crew` says.
 - **Its session is Private and Admin of the whole Pi.** Every owner reads it, also one who becomes an owner later. So can a person who is Admin of the whole Pi
   without being an owner, as Pi Roam lets them into every Private session: give nobody that role who shouldn't read it.
+- **"Compact now."** and **"Run a self-improvement pass, then compact."** work there too, typed by an owner or offered by its own "Compaction nudge" ([automations](../automations/README.md#the-hint-about-a-full-context)), which also does the pass by itself as in a project. As only owners may read what the pass reads, a subagent in its own session does the pass instead of a coordinator, and its report reaches nobody else; what the owner wants changed is passed on to that project's @ultimate without it.
+- **It updates the Pi,** Pi Roam and Ultimate, when an owner asks, with the installer's `ultimate update`, and goes back with `ultimate back`. Its steps are in [docs/update.md](docs/update.md) (`ultimate.agent:update`).
 - What it may do in a run is decided by `ultimate.crew` ("The global Ultimate"). **Without that plugin nothing limits it.** To take Ultimate off a Pi, use the installer's `undo`,
   which takes these rights away first. Taken off any other way, the session stays Admin.
 

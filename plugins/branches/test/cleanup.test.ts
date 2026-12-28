@@ -13,6 +13,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ACTS, type CleanupRows, cleanUp, type Finished } from "../cleanup.ts";
+import type { BranchId } from "../contract.ts";
 import { commit, git, newRepository } from "./world.ts";
 
 class Crash extends Error {}
@@ -37,6 +38,7 @@ describe("a cleanup's steps", () => {
 		newRepository(source);
 		git(source, "worktree", "add", "--quiet", "-b", "ultimate/one", worktree);
 		row = {
+			branch: "one" as BranchId,
 			folder: source,
 			target: "main",
 			aim: "main",
@@ -87,6 +89,8 @@ describe("a cleanup's steps", () => {
 				}),
 		};
 		const acts: typeof ACTS = {
+			// Ending a preview is the previews' own, safe to do again: no step here.
+			preview: async () => {},
 			idle: () => step("idle", () => {}),
 			archive: () =>
 				step("archive", () => {
@@ -112,7 +116,8 @@ describe("a cleanup's steps", () => {
 	const branches = () => git(source, "branch", "--format=%(refname:short)");
 	const removed = () => {
 		assert.equal(state, "done");
-		assert.equal(archived, true);
+		// Its session stays readable a while: the store archives it later.
+		assert.equal(archived, false);
 		assert.equal(existsSync(worktree), false);
 		assert.equal(existsSync(`${worktree}.removed`), false);
 		assert.equal(branches(), "main");
@@ -127,7 +132,7 @@ describe("a cleanup's steps", () => {
 		await run();
 		removed();
 		const all = steps.length;
-		assert.deepEqual(steps, ["idle", "holds", "removing", "archive", "holds", "aside", "clear", "done"]);
+		assert.deepEqual(steps, ["idle", "holds", "removing", "holds", "aside", "clear", "done"]);
 		for (let at = 1; at <= all; at++) {
 			git(source, "worktree", "add", "--quiet", "-b", "ultimate/one", worktree);
 			again();
@@ -175,8 +180,8 @@ describe("a cleanup's steps", () => {
 		await keeps(/aren't on main:\n[0-9a-f]+ change file\.txt/);
 	});
 
-	it("keeps work that appears just before the session is archived, and brings the session back", async () => {
-		crashAt = 4; // archived
+	it("keeps work that appears between the two looks", async () => {
+		crashAt = 3; // removing
 		await run();
 		crashAt = Number.POSITIVE_INFINITY;
 		commit(worktree, "file.txt", "two\n");
@@ -187,7 +192,7 @@ describe("a cleanup's steps", () => {
 	});
 
 	it("discards exactly the work a person saw, cut off after any step, and nothing else", async () => {
-		for (let at = 1; at <= 8; at++) {
+		for (let at = 1; at <= 7; at++) {
 			if (!existsSync(worktree)) git(source, "worktree", "add", "--quiet", "-b", "ultimate/one", worktree);
 			commit(worktree, "file.txt", "two\n");
 			writeFileSync(join(worktree, "new.txt"), "one\n");
@@ -303,7 +308,7 @@ describe("a cleanup's steps", () => {
 	});
 
 	it("goes on after git failed to forget the worktree", async () => {
-		crashAt = 6; // set aside
+		crashAt = 5; // set aside
 		await run();
 		crashAt = Number.POSITIVE_INFINITY;
 		git(source, "update-ref", "-d", "refs/heads/ultimate/one");
@@ -360,8 +365,8 @@ describe("a cleanup's steps", () => {
 		assert.equal(branches(), "main\nultimate/one");
 	});
 
-	it("puts worktree and session back when someone commits after the last look", async () => {
-		crashAt = 6; // set aside
+	it("puts the worktree back when someone commits after the last look", async () => {
+		crashAt = 5; // set aside
 		await run();
 		crashAt = Number.POSITIVE_INFINITY;
 		const tree = git(source, "rev-parse", "ultimate/one^{tree}");
@@ -376,7 +381,7 @@ describe("a cleanup's steps", () => {
 		assert.match(kept, /late/);
 	});
 
-	it("leaves a locked worktree, a git branch checked out elsewhere and a folder that is no worktree", async () => {
+	it("leaves a locked worktree, a git branch in use elsewhere and a folder that is no worktree", async () => {
 		git(source, "worktree", "lock", worktree);
 		await run();
 		assert.match(kept, /is locked/);
@@ -387,6 +392,17 @@ describe("a cleanup's steps", () => {
 		again();
 		await run();
 		assert.match(kept, /is checked out in .*source/);
+		// Stopped in a rebase, the branch is no worktree's in git's list.
+		commit(source, "file.txt", "two\n");
+		git(source, "checkout", "--quiet", "main");
+		commit(source, "file.txt", "three\n");
+		git(source, "merge", "--quiet", "-s", "ours", "-m", "merge", "ultimate/one");
+		git(source, "checkout", "--quiet", "ultimate/one");
+		assert.throws(() => git(source, "rebase", "--quiet", "main~1"));
+		again();
+		await run();
+		assert.match(kept, /is being rebased in .*source/);
+		git(source, "rebase", "--abort");
 		git(source, "checkout", "--quiet", "main");
 		git(source, "worktree", "remove", worktree);
 		newRepository(worktree);

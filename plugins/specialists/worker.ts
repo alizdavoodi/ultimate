@@ -1,9 +1,12 @@
 // The agent's side. In a specialist's chat: its own text, its memory, the tools and skills its file names and no others, and where
 // `write` and `edit` may go. In @ultimate's session: who the specialists are. Everywhere else nothing.
 import {
+	allow,
 	type Context,
+	constant,
 	contribute,
 	defineFacet,
+	deny,
 	reportError,
 	until,
 	untilAborted,
@@ -18,6 +21,7 @@ import {
 	configure,
 	defineExtension,
 	type ExecutionEnv,
+	type Extension,
 	hook,
 	section,
 	ToolTask,
@@ -25,6 +29,7 @@ import {
 	wrapSection,
 } from "@earendil-works/pi-roam/v1/worker";
 import {
+	againAll,
 	againWhen,
 	HarnessPlugins,
 	type HeldThing,
@@ -36,14 +41,16 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { indexLine } from "../agent/contract.memory.ts";
 import { StandingKind } from "../agent/contract.ts";
+import { ASK } from "../ask/contract.ts";
+import { answerOf } from "../shared/answer-of.ts";
 import { isRewritten } from "../shared/rewritten.ts";
 import { type Mine, SpecialistsKind } from "./contract.ts";
 import { ASK_ULTIMATE } from "./names.ts";
-import { givenOf, isGiven, namesOf, onlyGroups, onlySkills } from "./narrow.ts";
-import { SubjectOf } from "./own.ts";
+import { givenOf, isGiven, missingTools, namesOf, onlyGroups, onlySkills } from "./narrow.ts";
+import { AnswerOf, SAID_MAX, SubjectOf } from "./own.ts";
 import { specialistsPlugin } from "./plugin.ts";
-import { identity, memoryText, specialistText, subjectText, ultimateText } from "./prompt.ts";
-import { askUltimate, commitFiles, look, recall, remember, setSubject } from "./tools.ts";
+import { identity, memoryText, type Other, specialistText, subjectText, ultimateText } from "./prompt.ts";
+import { askSpecialist, askUltimate, commitFiles, look, recall, remember, setSubject, task } from "./tools.ts";
 
 const OWN = "specialist";
 const MEMORY = "work_memory";
@@ -70,6 +77,24 @@ const CLOCK_MS = 20;
 const LOAD_MS = 10_000;
 
 export default defineFacet((host) => {
+	// What became of another specialist's question to this chat, for the server.
+	host.serve(
+		AnswerOf,
+		(_params, _principal, _admitted, self) => {
+			const harness = self.registry(SessionHarness);
+			return {
+				look: async ({ conversation, request, known }, context) => {
+					const open = (await until(harness, (now) => now !== undefined, context))!;
+					await open.ready(context);
+					return answerOf(open, conversation, request, known, { ask: ASK, max: SAID_MAX }, context);
+				},
+			};
+		},
+		{
+			admit: (_params, principal) =>
+				constant(principal.kind === "server" ? allow({}) : deny("specialists: the server alone asks this")),
+		},
+	);
 	// Registries are read from an object's `self`.
 	contribute(host, specialistsPlugin.id("agent"), (part) => {
 		const runtime = part.registry(WorkerRuntime).value;
@@ -89,12 +114,18 @@ export default defineFacet((host) => {
 			if (now !== undefined && (now !== null || !last)) last = now;
 			return last;
 		};
-		const isUltimate = () => {
-			const standing = held.value?.things.get(StandingKind.name)?.at(-1) as
-				| HeldThing<typeof StandingKind>
-				| undefined;
-			return standing !== undefined && withTicks(standing.ref, "read")?.session.value === session;
+		const standing = () =>
+			held.value?.things.get(StandingKind.name)?.at(-1) as HeldThing<typeof StandingKind> | undefined;
+		const ultimateNow = () => {
+			const at = standing();
+			return at && withTicks(at.ref, "read")?.session;
 		};
+		const isUltimate = () => ultimateNow()?.value === session;
+		/** The project's other specialists that start chats now, which `now` may ask. */
+		const others = (now: Mine): Other[] =>
+			(workOf(thing())?.specialists.value ?? []).flatMap(({ id, is, gone }) =>
+				id === now.id || is === null || gone ? [] : [{ id, name: is.name, description: is.description }],
+			);
 		/** The tools under way that may change files, by their tasks. */
 		const calls = new Map<number, { readonly since: number; readonly gone: string[] | null }>();
 		const isSubagent = (conversation: Parameters<typeof conversationKey>[0]) => {
@@ -134,13 +165,13 @@ export default defineFacet((host) => {
 		});
 
 		/** A section of `key` that a specialist's chat has in another form, or not at all. */
-		const other = (key: string, words: (now: Mine, text: () => Text) => Text) =>
+		const other = (key: string, words: (now: Mine, text: () => Text, extensions: readonly Extension[]) => Text) =>
 			wrapSection(key, (base) => ({
 				...base,
 				render: (input, context) => {
 					const now = mine();
 					const text = async () => base.render(input, context);
-					return !now || isSubagent(input.conversationId) ? text() : words(now, text);
+					return !now || isSubagent(input.conversationId) ? text() : words(now, text, input.agent.extensions);
 				},
 			}));
 
@@ -154,7 +185,7 @@ export default defineFacet((host) => {
 						// The tools of the next request: a server that connected meanwhile, a file that changed.
 						const conversation = await harness.value?.durable.conversation(conversationId, context);
 						if (conversation !== undefined) await narrow(conversation, now.is, context);
-						return specialistText(now);
+						return specialistText(now, others(now));
 					}),
 					section(MEMORY, async ({ conversationId, shown }, context) => {
 						const now = mine();
@@ -205,17 +236,18 @@ export default defineFacet((host) => {
 				wraps: [
 					other("identity", ({ is }) => identity(is)),
 					...BUILDERS.map((key) => other(key, () => undefined)),
-					other("codemode", async ({ is }, text) => {
+					other("codemode", async ({ is }, text, extensions) => {
 						const all = await text();
-						return all && onlyGroups(all, namesOf(is));
+						return (
+							all &&
+							[onlyGroups(all, namesOf(is), extensions), ...notFound(missingTools(is.tools, extensions))].join(
+								"\n",
+							)
+						);
 					}),
 					other("skills", async ({ is }, text) => {
 						const { text: own, missing } = onlySkills(await text(), is.skills);
-						const said =
-							missing.length === 0
-								? []
-								: [`Named in your file, but not found here: ${missing.join(", ")}. Say so when you need one.`];
-						return [...(own === undefined ? [] : [own]), ...said].join("\n") || undefined;
+						return [...(own === undefined ? [] : [own]), ...notFound(missing)].join("\n") || undefined;
 					}),
 				],
 				hooks: [
@@ -280,7 +312,11 @@ export default defineFacet((host) => {
 			const since = sinceNow();
 			const gone = await workOf(thing())
 				?.gone({}, context)
-				.catch(() => undefined);
+				.catch((error) => {
+					if (!context.abortSignal?.aborted)
+						reportError("specialists: what is gone as a tool begins", error, context);
+					return undefined;
+				});
 			return { since, gone: gone ?? null };
 		};
 		/** The file `args` of `write` or `edit` name, from the repository's top; `undefined`: it is in no folder of `now`. */
@@ -332,8 +368,15 @@ export default defineFacet((host) => {
 			const work = workOf(at);
 			if (at === undefined || work === undefined) return {};
 			const now = mine();
+			const ultimate = ultimateNow();
 			return {
-				again: againWhen([work.mine], (own) => own && JSON.stringify([own.id, own.is])),
+				again: againAll(
+					againWhen([work.mine], (own) => own && JSON.stringify([own.id, own.is])),
+					againWhen([work.specialists], () => now && JSON.stringify(others(now))),
+					// Which session is @ultimate's may be known only later.
+					againWhen([held], standing),
+					...(ultimate ? [againWhen([ultimate], isUltimate)] : []),
+				),
 				ready: async () => {
 					// Not waited for: it waits itself until every part is ready.
 					if (now && live) void narrowMain(live);
@@ -344,17 +387,24 @@ export default defineFacet((host) => {
 						remember(at.thing),
 						recall(at.thing, now.id),
 						setSubject,
+						...(others(now).length === 0 ? [] : [askSpecialist(at.thing, others(now))]),
 						...(now.is.writes.length === 0 ? [] : [commitFiles(at.thing, now.is.writes)]),
 					],
 				}),
 				...(isUltimate() && {
-					description: "What this project's specialists remember; yours to read.",
-					tools: [look(at.thing)],
+					description: "Work for this project's specialists, and what they remember.",
+					tools: [look(at.thing), task(at.thing)],
 				}),
 			};
 		});
 	});
 });
+
+/** What a specialist is told of `missing`, skills or tools its file names. */
+const notFound = (missing: readonly string[]) =>
+	missing.length === 0
+		? []
+		: [`Named in your file, but not found here: ${missing.join(", ")}. Say so when you need one.`];
 
 /** Now, as `claim` takes it. */
 const sinceNow = () => (Date.now() - CLOCK_MS) * 1000;

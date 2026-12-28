@@ -1,7 +1,7 @@
-// A project with @ultimate, as a tree: one line drops from @ultimate's tile and everybody working for it hangs on it, each
-// with their helpers one step further in. The line ends in what landed and what was concluded; below it stand the sessions
-// people started and the project's things.
-import { sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+// A project with @ultimate, as a tree: one line drops from @ultimate's tile, the sessions people started hang on it first,
+// then everybody working for it, each with their helpers one step further in. The line ends in what landed and what was
+// concluded; below it stand the project's things. Things of the project's own plugins stand apart, below the tree, at every detail.
+import { type KindName, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useMessages, useNarrowViewport } from "@earendil-works/pi-roam/v1/web";
 import { type CodingRailSection, type RailModel, RailRowView } from "@earendil-works/pi-roam/v1/web/coding";
 import { memo, useContext, useMemo } from "react";
@@ -11,7 +11,8 @@ import { type Elsewhere, isAway, OnMachine, useElsewhere } from "../branches/con
 import { GoalsKind } from "../goals/contract.ts";
 import { unmarked } from "../shared/first-words.ts";
 import { SpecialistsKind } from "../specialists/contract.ts";
-import { Ended, Sessions } from "./groups.tsx";
+import { Apps } from "./apps.tsx";
+import { Ended, NewSession, OneLine } from "./groups.tsx";
 import { Helpers } from "./helpers.tsx";
 import { AskingNow, Count, HeadNow, MachinesNow, MinuteNow, TestingNow, UnreadOf, useInWords } from "./marks.tsx";
 import { messages } from "./messages.ts";
@@ -79,7 +80,8 @@ export const ProjectBlock = memo(function ProjectBlock({
 	const answer = model.source.useRowLevel(row.workspace, row.path);
 	const level = answer.kind === "ready" ? model.level(answer.value) : undefined;
 	// Held while it is folded, too: rows that come only after it unfolded would push the others in the middle of their way.
-	model.source.useThings(row.workspace);
+	const listed = model.source.useThings(row.workspace);
+	const grouping = model.source.useGrouping();
 	const pins = useShownPins();
 	const inWords = useInWords();
 	const there = useThere(branches);
@@ -132,7 +134,7 @@ export const ProjectBlock = memo(function ProjectBlock({
 		}),
 	);
 
-	// Their chats stand below them, everybody else's sessions among "Sessions".
+	// Their chats stand below them, everybody else's sessions below @ultimate.
 	const chatsOf = new Map(
 		specialists.map(({ id, chats }) => {
 			const own = [...others.keys()].filter((session) => chats.some((chat) => chat === session));
@@ -263,6 +265,8 @@ export const ProjectBlock = memo(function ProjectBlock({
 		);
 	};
 	const line = itemsOf(shown.flying);
+	// Not at the sidebar's least detail, as the global Ultimate's.
+	const sessions = model.thingsShown === "none" ? [] : shown.others.flatMap((session) => others.get(session) ?? []);
 	const landing = itemsOf(shown.handed);
 	const landed = itemsOf(shown.landed);
 	const concluded = itemsOf(shown.concluded);
@@ -277,7 +281,12 @@ export const ProjectBlock = memo(function ProjectBlock({
 				{item.row === undefined ? null : helpersAt(item.row)}
 			</li>
 		));
-	const things = useProjectThings(model, row, standing?.name, goal);
+	const things = useProjectThings(model, row, standing?.name, goal, false);
+	const apps = useProjectThings(model, row, standing?.name, goal, true);
+	const listing = apps.things(row.workspace, row.path, listed, grouping);
+	const appRows = listing.kind === "ready" ? listing.content : [];
+	const hasApps = appRows.length > 0;
+	const none = model.thingsShown === "none";
 	return (
 		<AskingNow value={asking}>
 			<MachinesNow value={machines}>
@@ -311,13 +320,24 @@ export const ProjectBlock = memo(function ProjectBlock({
 							<div
 								className={tree.tree}
 								data-bare={
-									lander === undefined && line.length + landed.length + concluded.length === 0 ? "" : undefined
+									lander === undefined &&
+									sessions.length + line.length + landed.length + concluded.length === 0
+										? ""
+										: undefined
 								}
 							>
 								{standing === undefined ? null : (
-									<div>
+									<div className={tree.lead}>
 										<Standing model={standingModel} row={standing} stuck={stuck} />
+										<NewSession model={model} project={row.workspace} />
 										{helpersAt(standing)}
+									</div>
+								)}
+								{sessions.length === 0 ? null : (
+									<div className={`${tree.rows} ${tree.loose}`}>
+										{sessions.map((each) => (
+											<OneLine key={each.workspace} model={rowModel} row={each} />
+										))}
 									</div>
 								)}
 								{line.length === 0 ? null : (
@@ -348,6 +368,7 @@ export const ProjectBlock = memo(function ProjectBlock({
 									title={t("concludedTitle")}
 								/>
 							</div>
+							{hasApps ? <Apps model={apps} rows={appRows} /> : null}
 							{specialistsThing === undefined
 								? null
 								: specialists.map((each) => {
@@ -366,13 +387,7 @@ export const ProjectBlock = memo(function ProjectBlock({
 											/>
 										);
 									})}
-							<Sessions
-								model={rowModel}
-								part={group("sessions")}
-								project={row.workspace}
-								rows={shown.others.flatMap((session) => others.get(session) ?? [])}
-							/>
-							{Places === undefined || (model.thingsShown === "none" && level.places.length === 0) ? null : (
+							{Places === undefined || (none && level.places.length === 0) ? null : (
 								<div className={styles.tree}>
 									<Places model={things} root={row.workspace} />
 								</div>
@@ -393,12 +408,24 @@ const plainly = (row: WorkspaceRow): WorkspaceRow => {
 const NOBODY: readonly WorkspaceRow[] = [];
 const HANDED: ReadonlySet<State> = new Set(["submitted", "waiting", "landing"]);
 
-/** The built-in tree again for the project's own places and things: without its sessions, which stand above, with the goal's mark and our names in the page's language. */
+/**
+ * Whether a kind comes from a plugin of the project's own: one neither Pi Roam's (`pi`, `earendil`) nor Ultimate's. A
+ * kind's plugin is its name before the last dot (`poe2.radar.radar`), the first part of that its maker's.
+ */
+const isProjects = (kind: KindName) => !BUILT_IN.has(kind.slice(0, kind.indexOf(".")));
+const BUILT_IN: ReadonlySet<string> = new Set(["pi", "earendil", "ultimate"]);
+
+/**
+ * The built-in tree again for the project's own places and things: without its sessions, which stand above, with the
+ * goal's mark and our names in the page's language. With `apps`, the content of the project's own plugins alone, at
+ * every detail; without, everything else.
+ */
 function useProjectThings(
 	model: RailModel,
 	row: WorkspaceRow,
 	repeated: string | undefined,
 	goal: Ours["goal"],
+	apps: boolean,
 ): RailModel {
 	const nameOf = useOwnNames();
 	return useMemo<RailModel>(() => {
@@ -415,9 +442,11 @@ function useProjectThings(
 			...model,
 			root: row.workspace,
 			rootPath: row.path,
+			...(apps && { thingsShown: "content" as const }),
 			level: (held) => {
 				const each = model.level(held);
-				return each.workspace === row.workspace ? { ...each, sessions: [] } : each;
+				if (each.workspace !== row.workspace) return each;
+				return apps ? { ...each, sessions: [], places: [] } : { ...each, sessions: [] };
 			},
 			look: (each) => {
 				const look = model.look(each);
@@ -434,10 +463,15 @@ function useProjectThings(
 					each.thingKind === RepositoryKind.name ||
 					each.thingKind === SpecialistsKind.name ||
 					(each.thingKind === StandingKind.name && each.name === repeated);
-				return { ...things, content: things.content.filter((each) => !repeats(each)).map(named) };
+				const content = things.content
+					.filter((each) => !repeats(each) && isProjects(each.thingKind) === apps)
+					.map(named);
+				return apps
+					? { ...things, content, here: [], above: [], aboveCount: 0, hidden: [] }
+					: { ...things, content };
 			},
 		};
-	}, [model, row, repeated, goal, nameOf]);
+	}, [model, row, repeated, goal, nameOf, apps]);
 }
 
 /** `model` for a project's row: folded as the sidebar has it, its name opening `lead`, its @ultimate; without one the start screen as Pi Roam has it. */
@@ -475,9 +509,23 @@ const GOAL_LINES = {
 	),
 };
 
-/** The global Ultimate, above the projects: @ultimate's row, with no project around it. */
-export function GlobalRow({ global, model }: { readonly global: Global; readonly model: RailModel }) {
-	const { row, pi, memory } = global;
+/**
+ * The global Ultimate, above the projects: @ultimate's row, with no project around it, the sessions started outside
+ * projects on a line from its tile, and its memory below them.
+ */
+export function GlobalRow({
+	global,
+	model,
+	places,
+	Places,
+}: {
+	readonly global: Global;
+	readonly model: RailModel;
+	/** The sidebar's model for places and things, and Pi Roam's tree that draws them. */
+	readonly places: RailModel;
+	readonly Places: CodingRailSection["component"] | undefined;
+}) {
+	const { row, pi, memory, automations } = global;
 	const { you } = useContext(AskingNow);
 	const all = useAsked(
 		useMemo(() => [row], [row]),
@@ -487,11 +535,70 @@ export function GlobalRow({ global, model }: { readonly global: Global; readonly
 	const state = stateOf(row, asking, useContext(TestingNow), useContext(MinuteNow));
 	const forYou = forYouIn(useContext(UnreadOf), [row.workspace]);
 	useTellTabs(pi, { ultimate: sessionOf(row.workspace), state, forYou, tabs: [] });
+	const memoryModel = useGlobalMemory(places, pi, memory);
+	const standingModel = useStandingModel(model, pi, memory, "globalMemory", automations);
+	const level = places.source.useLevel(places.root, places.rootPath);
+	const pins = useShownPins();
+	// As a project's sessions: not at the sidebar's least detail.
+	const loose =
+		level.kind !== "ready" || places.thingsShown === "none"
+			? []
+			: places
+					.level(level.value)
+					.sessions.filter(
+						(each): each is WorkspaceRow =>
+							each.kind === "workspace" && each.workspace !== row.workspace && !pins?.has(each.workspace),
+					)
+					.map(plainly);
 	return (
 		<AskingNow value={asking}>
 			<div className={styles.global} data-ultimate-global={row.workspace}>
-				<Standing model={useStandingModel(model, pi, memory, "globalMemory")} row={row} stuck={0} />
+				<div className={tree.lead}>
+					<Standing above model={standingModel} row={row} stuck={0} />
+					<NewSession model={places} project={pi} />
+				</div>
+				{loose.length === 0 ? null : (
+					<div className={`${tree.rows} ${tree.chats} ${tree.loose}`}>
+						{loose.map((each) => (
+							<OneLine key={each.workspace} model={model} row={each} />
+						))}
+					</div>
+				)}
+				{/* As Project memory: not while the sidebar shows no things. */}
+				{Places === undefined || places.thingsShown === "none" ? null : (
+					<div className={styles.tree}>
+						<Places model={memoryModel} root={pi} />
+					</div>
+				)}
 			</div>
 		</AskingNow>
 	);
+}
+
+/** The built-in tree again for Global with nothing but the global memory, under its name in the page's language. */
+function useGlobalMemory(model: RailModel, pi: WorkspaceId, memory: Global["memory"]): RailModel {
+	const nameOf = useOwnNames();
+	return useMemo<RailModel>(() => {
+		const known = new WeakMap<ThingRow, ThingRow>();
+		const named = (each: ThingRow) => {
+			const name = nameOf(each.thingKind, each.name);
+			if (name === each.name) return each;
+			const made = known.get(each) ?? { ...each, name };
+			known.set(each, made);
+			return made;
+		};
+		return {
+			...model,
+			level: (held) => {
+				const each = model.level(held);
+				return each.workspace === pi ? { ...each, sessions: [], places: [] } : each;
+			},
+			things: (workspace, path, listed, grouping) => {
+				const things = model.things(workspace, path, listed, grouping);
+				if (workspace !== pi || things.kind !== "ready") return things;
+				const content = things.content.filter(({ thing }) => thing === memory).map(named);
+				return { ...things, content, here: [], above: [], aboveCount: 0, hidden: [] };
+			},
+		};
+	}, [model, pi, memory, nameOf]);
 }

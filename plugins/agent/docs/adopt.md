@@ -65,6 +65,20 @@ not at all.
 
 A memory without its reason: it may name where it was learned, as `12/3456`. `await old("read", name, "12/3456")` shows that place.
 
+**Then compare the models,** before you start a branch: what the memories say people chose, against what sessions start with here.
+
+```js
+return (await tools.ultimate__agent__standing__configure({})).now.sessions; // null: switched off here; `model: null`: none is set
+```
+
+- **New sessions,** a specialist's chats too unless its file names a `family`: if it differs, set it with
+  `ultimate__agent__standing__configure({ sessions: { model, provider, thinking } })`. A model that nobody chose here under Model families needs an owner's
+  word first: ask, naming the model and its provider.
+- **Coordinators** go by Model families, else by your own model. No tool reads that ahead, so look right after you start the first:
+  `ultimate__agent__standing__coordinator({ branch })`. If it is the wrong one, ask the owner. At their word `coordinator({ branch, model })` changes this one, and
+  `ultimate__crew__families__set` the next ones: here alone if this project has Model families of its own, else in every project
+  that has none. Say that in the question.
+
 ## 4. What its files say
 
 In its repository, by `git` and `read`: `AGENTS.md` and what it points to; `.ultimate/settings.json` (its landing checks, the setup of worktrees,
@@ -72,7 +86,7 @@ In its repository, by `git` and `read`: `AGENTS.md` and what it points to; `.ult
 checks and setup into this project's Settings (`ultimate.branches`; their limits are in seconds in the old file and in whole minutes here, so round up), its own agents as in `ultimate.crew`, "A project's own agents". An agent people talked to there, a standing one (`resident: true`),
 becomes a specialist here (`ultimate.specialists`, "The file"): its text, its skills and the folders it writes in come over by a branch, made to fit; for each tool of an old extension that it used, say in your report that it is missing
 and has to be rebuilt first (step 5). Its chats don't come over: what they learned that still holds goes into the file or beside its work. Note the
-differences for your report; a branch changes files. The settings you set yourself, with `repository_settings`: try each old command first, set those that fit, and tell people which.
+differences for your report; a branch changes files. The settings you set yourself, with `ultimate__agent__standing__repository_settings`: try each old command first, set those that fit, and tell people which.
 
 ## 5. Its extensions and surfaces, with the decisions behind them
 
@@ -83,7 +97,8 @@ This is what the pass is for. An extension is a folder; a surface is a full-scre
    `git show <commit>^:<file>` has their code. In a checkout of the Ultimate app itself, `extensions/` too.
 2. **What each does:** its `README.md`, then its code. `web.solid.tsx` lists what people saw: `surfaces`, `panels`, `slots`, `commands`, `tools`.
    `server.ts` has the tools for agents, hooks, actions and the data it kept. Note what it needs from outside: programs, services, the names of its
-   secrets, never their values. What the code doesn't say, call unknown.
+   secrets, never their values; for each outside service, what its terms allow for this use; and what it runs by itself at a time, which no list of
+   automations shows. What the code doesn't say, call unknown.
 3. **Why it is as it is:** `git log -- <its folder>`, the memories, and the old chats:
 
 ```js

@@ -17,7 +17,9 @@ import { sum } from "./ledger.ts";
 import { Live } from "./live.ts";
 import { Meter } from "./own.ts";
 import { servePlans } from "./plans.ts";
+import { serveRuns } from "./runs.ts";
 import { Store, serveStore } from "./store.ts";
+import { serveVersions } from "./versions.ts";
 
 /** All rows: a live query wants a number. */
 const ALL = 1_000_000;
@@ -25,6 +27,8 @@ const ALL = 1_000_000;
 export default defineFacet((host, self) => {
 	serveStore(host);
 	servePlans(host);
+	serveRuns(host);
+	serveVersions(host);
 	self.contribute(SessionRemoved, async (session, ctx) => {
 		// A session is deleted whether we can count or not.
 		try {

@@ -11,9 +11,10 @@ import {
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { isToRead } from "../automations/contract.web.ts";
 import { RepositoryKind } from "../branches/contract.ts";
+import { TO_READ } from "../shared/questions.ts";
 import { LastActive, Loudness, On, type Volume } from "./contract.ts";
 import { hear, listenFrom } from "./hear.ts";
 import { soundsPlugin } from "./plugin.ts";
@@ -35,7 +36,12 @@ function Listening() {
 	const held = useRolePlaces(PI_WORKSPACE, { containers: true });
 	const places: readonly Place[] | undefined = held.kind === "ready" ? held.rows : undefined;
 	/** The sessions seen since the page opened: a landing's session may be archived a moment later. */
-	const [seen] = useState(() => new Set<string>());
+	const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+	const see = useCallback(
+		(rows: readonly string[]) =>
+			setSeen((before) => (rows.every((row) => before.has(row)) ? before : new Set([...before, ...rows]))),
+		[],
+	);
 	const tops = useMemo(() => topsOf(places ?? []), [places]);
 	// Only for one who isn't in the whole Pi: sessions that were shared alone.
 	const all = places === undefined || tops.some(({ path }) => path.length === 1);
@@ -55,7 +61,7 @@ function Listening() {
 		<>
 			<Questions volume={volume} />
 			{tops.map(({ workspace }) => (
-				<Answers key={workspace} place={workspace} seen={seen} volume={volume} />
+				<Answers key={workspace} place={workspace} see={see} volume={volume} />
 			))}
 			{alone.map(({ workspace }) => (
 				<AloneAnswers key={workspace} session={workspace} volume={volume} />
@@ -84,26 +90,29 @@ function Questions({ volume }: { readonly volume: Volume }) {
 		if (inbox === undefined) return;
 		void overlap((ctx) => inbox.plain.actionablePage({ limit: 100 }, ctx)).then((page) => {
 			if (page.kind !== "done") return;
-			// News is quiet.
-			for (const { request, raisedAt } of page.value.rows.filter((row) => !isToRead(row)))
+			// News and notes are quiet.
+			for (const { request, raisedAt } of page.value.rows.filter((row) => !isToRead(row) && !TO_READ.has(row.type)))
 				void hear("waits", request, raisedAt, volume);
 		});
 	}, [inbox, revision, overlap, volume]);
 	return null;
 }
 
-type InPlace = { readonly place: WorkspaceId; readonly seen: Set<string>; readonly volume: Volume };
+type AnswersProps = {
+	readonly place: WorkspaceId;
+	readonly see: (rows: readonly string[]) => void;
+	readonly volume: Volume;
+};
 
 /** New answers below `place`, in the sessions this person has opened before. */
-function Answers({ place, seen, volume }: InPlace) {
+function Answers({ place, see, volume }: AnswersProps) {
 	const sessions = useSelection(LastActive, { workspace: place, screen: soundsPlugin.name });
 	const rows = sessions.kind === "ready" ? sessions.rows : undefined;
 	useEffect(() => {
-		for (const { row, marks, summary } of rows ?? []) {
-			seen.add(row);
-			if (marks[ReadAt.name] !== undefined) answered(row, summary, volume);
-		}
-	}, [rows, seen, volume]);
+		if (rows === undefined) return;
+		see(rows.map(({ row }) => row));
+		for (const { row, marks, summary } of rows) if (marks[ReadAt.name] !== undefined) answered(row, summary, volume);
+	}, [rows, see, volume]);
 	return null;
 }
 
@@ -124,8 +133,14 @@ function answered(
 	if (typeof at === "number" && at > 0) void hear("answered", `${session}:${at}`, at, volume);
 }
 
+type LandingsProps = {
+	readonly places: readonly Place[];
+	readonly seen: ReadonlySet<string>;
+	readonly volume: Volume;
+};
+
 /** Branches of these places that landed or failed to, where this person sees the branch's session. */
-function Landings({ places, seen, volume }: { readonly places: readonly Place[] } & Omit<InPlace, "place">) {
+function Landings({ places, seen, volume }: LandingsProps) {
 	const lists = useHeldEach(
 		ThingsList,
 		places.map(({ workspace }) => ({ workspace, kind: RepositoryKind.name, from: "here" as const })),

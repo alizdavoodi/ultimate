@@ -1,6 +1,6 @@
 # What Ultimate needs from Pi Roam
 
-Every plugin loads on an unchanged Pi Roam, 1.10.0 to 1.12.0. A few things can only be done in Pi Roam itself. The patches here do them, and they are what we would ask
+Every plugin loads on an unchanged Pi Roam from 1.11.0 on, as `peerDependencies` says. A few things can only be done in Pi Roam itself. The patches here do them, and they are what we would ask
 Pi Roam's makers for. Ultimate's installer brings them to a Pi Roam from pi.dev, as finished files in a copy of it (`scripts/install/README.md`). By hand they go into a checkout of Pi Roam's source (below).
 There is a folder for each version they were made for: [`1.10/`](1.10/), [`1.12/`](1.12/), and [`main/`](main/) for what isn't released yet.
 They quote and change Pi Roam's code, which is MIT, Copyright (c) 2026 Earendil Inc.: [its licence](LICENSE).
@@ -17,6 +17,7 @@ They quote and change Pi Roam's code, which is MIT, Copyright (c) 2026 Earendil 
 | wait-for-model | [yes](1.10/wait-for-model.patch) | [yes](1.12/6-wait-for-model.patch) | [yes](main/1-wait-for-model.patch) | A run waits up to 5 seconds for a model that is gone for a moment, as while plugins reload | The run ends with `no_model` |
 | drafts-stay | [yes](1.10/drafts-stay.patch) | [yes](1.12/7-drafts-stay.patch) | [yes](main/2-drafts-stay.patch) | What you type outlasts other tabs, a send without a connection and an unfinished dictation | It can be lost in these cases |
 | astra-window | no | [yes](1.12/8-astra-window.patch) | [yes](main/3-astra-window.patch) | GPT-6 Astra, 6.2 Astra and 6.3 Astra have 872,000 tokens of context under a ChatGPT login ("OpenAI Codex"), which is what OpenAI allows. **Chats are summarized much later, and a long one uses up the plan's limits faster** | They have Codex's default, 272,000 |
+| large-attachments | no | [yes](1.12/9-large-attachments.patch) | [yes](main/4-large-attachments.patch) | The message box takes files of up to 500 MB, such as a phone's video of some minutes, and an upload may take an hour | It takes 25 MB, and any upload is cut off after 5 minutes |
 | lost-message | [yes](1.10/lost-message.patch) | solved there | solved there | A load that brings a new kind of thing reaches the sessions and pages already open | The next change of that kind cuts them off, with a tool call under way |
 | needs-install | [yes](1.10/needs-install.patch) | solved there | solved there | "Needs install" on the Plugins page goes once the packages are there | It stays until a restart, and means nothing |
 
@@ -24,7 +25,7 @@ They quote and change Pi Roam's code, which is MIT, Copyright (c) 2026 Earendil 
 
 - **`1.10/`** fits pi.dev's build 202612211633 (commit `dadd95045c`, which calls itself 1.10.0) and the release 1.11.0, all nine together by their code; the changes to the docs in message-foot and turn-head don't fit there.
   It stays as it is: pi.dev brings a newer Pi Roam, and the finished set for that build goes along with each release. The tag `v1.10.0` is an older source, which only lost-message fits.
-- **`1.12/`** fits the release 1.12.0 (the tag `v1.12.0`, commit `145f6b3a1f`), which pi.dev's installer brings since 2026-12-25 as build 202612251826. All eight fit whole, with docs and tests, in the order of their numbers.
+- **`1.12/`** fits the release 1.12.0 (the tag `v1.12.0`, commit `145f6b3a1f`), which pi.dev's installer brings since 2026-12-25 as build 202612251826. All nine fit whole, with docs and tests, in the order of their numbers.
   In 1.12.0 a kind of thing added while a page is open reaches it, and an Apply on the Plugins page takes "Needs install" away once the packages are there. So lost-message and needs-install are not needed.
   What lost-message mends is still in Chord there: its diff throws on a field left `undefined`. Only the list of kinds, where it hurt, holds none any more.
 - **`main/`** is for a Pi that runs from a checkout of Pi Roam's `main`, checked against `746c6e14f4`, `62dbe67f45`, `d6296ed4e3` and `0c50accd93`; it moves on every day. The first five of the table are in it since 2026-12-25,
@@ -48,10 +49,10 @@ In a checkout of Pi Roam's release 1.12.0, installed and built, while no agent w
 git am <this folder>/1.12/*.patch      # or only those you want; turn-head doesn't fit without run-line and message-foot
 ```
 
-- **Then load them:** an owner presses Restart on the Plugins page, or runs `pi-roam restart` in a terminal outside the Pi. wait-for-model, astra-window and lost-message need that restart. For the
+- **Then load them:** an owner presses Restart on the Plugins page, or runs `pi-roam restart` in a terminal outside the Pi. wait-for-model, astra-window, large-attachments and lost-message need that restart. For the
   others `pi-roam apply` is enough. Nothing has to be built or installed.
 - **On 1.11.0** take those in `1.10/`, message-foot and turn-head by their code alone: `git apply --exclude='apps/roam/docs/*' <this folder>/1.10/message-foot.patch`, then commit it.
-- **On `main`** take the three in `main/`: `git am -3 <this folder>/main/*.patch`.
+- **On `main`** take the four in `main/`: `git am -3 <this folder>/main/*.patch`.
 - **To go back:** `git revert` the commit, then the same again.
 - **A restart** ends commands and background tests under way; the agents are told and go on. An answer being written is begun again.
 
@@ -68,6 +69,8 @@ A plugin that uses a patch has to load without it too. A new patch is one small 
 - **needs-install:** a change of `overrides` alone isn't noticed before npm wrote the lock file anew.
 - **astra-window:** OpenAI allows 872,000 for the other models of that login too; they keep what the list names, 272,000 or 500,000. Above 272,000 tokens the cost shown doubles, as in OpenAI's API prices; its page on the plans
   rules such a surcharge out for GPT-6.1 Sol only. The number stands in the patch: if OpenAI lowers it, a chat that is too long is refused once and then summarized.
+- **large-attachments:** a file still goes up in one piece. Cut off, as can happen when a phone puts the page to sleep, Retry sends it from the start; a page left or loaded anew drops it without a word and keeps the text.
+  Pi Roam never deletes what was attached, and a server that dies meanwhile leaves the unfinished file (`.pi-roam-upload-…`) in the same folder. The fields of a question's card (`ultimate.ask`) take 500 MB without the patch too, but there an upload has only 5 minutes: then the card says "the machine answered 401", and Try again starts it anew.
 - **renamed-person:** the person's connections break for about a second after the rename, and a call under way in that moment can fail. What was sent before keeps its name.
 
 ## Worked around, and what would remove the workaround
@@ -94,11 +97,12 @@ Paths are Pi Roam's (`apps/roam/`, or `packages/chord/` where named).
 | A part for the notice of a failed answer or run (`plugins/transcript/rows/live-rows.tsx`, `FailureNotice`), and one notice where a run ends with its last answer's failure | `plugins/transcript/failures.tsx` finds the notices by `data-row-key` and `data-notice`, puts its words in place of their detail and hides those that say the same | If one of these names changes, Pi Roam's own show again: each try and the run, as the provider sent it |
 | A place for controls in the row under an answer (`plugins/transcript/rows/answer-foot.tsx`), as the composer has `controls` | One of ours replaces the row for all of ours (`plugins/shared/answer-foot.tsx`) | A third party that replaces the row, and comes first by name, hides all of ours there |
 | A session or its plugin names the branch its changes are compared with (`plugins/git/backend.ts`, `baseOf`), and all changes of a stack are read from that base, not from the commit before the oldest one (`endsOf`) | `ultimate.branches` adds a backend for its worktrees that asks Pi Roam's git and changes two of the arguments it runs git with (`target-changes.ts`) | Where those commands change, the pane compares with the default branch again, and the log says so |
-| A place for a part on top of the Changes pane, and a way to have it show a file (`plugins/vcs/changes-pane.tsx`) | `ultimate.branches` stands around the pane's `ConversationPicker` and presses the file in the pane's own list, found by `data-vcs-…` | If one of these names changes, the kinds of changes go, or a file's press does nothing |
-| The speech icons (`mic`, `volume_up`) in `/v1/web`'s set (`src/api/v1/web.ts`) | `plugins/shared/icons.tsx` draws them | A copy of two paths |
+| A place for a part on the card of a started subagent (`plugins/subagents/card.tsx`), with its conversation, also while a script waits for it | `plugins/subagents/live-cards.tsx` puts an element into the card, found by `data-subagent-card`, and a card of ours in place of the waiting line, found by `data-transcript-step-row`; the helper is told by its name | If one of these names changes, the plain card and line show again |
+| A place for a part on top of the Changes pane, and a way to have it show a file (`plugins/vcs/changes-pane.tsx`) | `ultimate.branches` stands around the pane's `ConversationPicker` and presses the file in the pane's own list, found by `data-vcs-…`. For files that start folded, which the pane has no setting for, it presses their chevrons before they are painted (`changes-folded.ts`) | If one of these names changes, the kinds of changes go, a file's press does nothing, or files start unfolded |
+| The icons `mic`, `volume_up` and `mail` in `/v1/web`'s set (`src/api/v1/web.ts`) | `plugins/shared/icons.tsx` draws them | A copy of three paths |
 | Prompt sections of the main conversation also go to its forks (`plugins/agent-to-agent/receiver.ts`) | `ultimate.threads` wraps the section `a2a` | Another such section would cost every thread the prompt cache |
 | Durable's measure of a context (`estimateContext`) and pi-ai's estimates (`utils/estimate.ts`) handed out in `/v1/worker` | `plugins/shared/context-size.ts` and `plugins/context/prompt.ts` write the few lines anew | They can drift from what Pi Roam's compaction goes by |
-| A model provider says whether its login is a subscription: pi-ai's `isSubscription` in `ModelProviderInfo` (`plugins/providers/contract.ts`) | `ultimate.context` lists those providers by type | A new one counts as paid until it is added; Claude Code's API billing counts as a subscription |
+| A model provider says whether its login is a subscription: pi-ai's `isSubscription` in `ModelProviderInfo` (`plugins/providers/contract.ts`) | `plugins/shared/subscriptions.ts` lists those providers by type, for `ultimate.context` and `ultimate.bar` | A new one counts as paid until it is added; Claude Code's API billing counts as a subscription |
 
 ## Seen, not explained
 

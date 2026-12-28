@@ -18,7 +18,7 @@ Ask an agent: "remind me in two minutes", "look at the build every weekday at ni
 `timeZone` is the server's when left out. When the clocks go forward, a skipped time fires an hour later. When they go back, a time that comes twice
 fires once; a line for every hour fires in both.
 
-Agents have `create`, `list`, `update`, `pause`, `resume`, `run` and `delete`, in `ultimate__automations__schedule` in code mode.
+Agents have `create`, `list`, `update`, `pause`, `resume`, `run` and `delete`, and for one that looks `try`, `runs` and `script`, in `ultimate__automations__schedule` in code mode.
 
 ## One that looks first
 
@@ -77,15 +77,15 @@ session's process starts if it sleeps, but no agent does. A Private session send
 
 ## The hint about a full context
 
-From 40% on, the bar below the message box of @ultimate's main chat that says how full the context is (`ultimate.context`) stands out in colour. A press opens
+From 40% on, the bar below the message box of @ultimate's main chat, and of Ultimate's above the projects, that says how full the context is (`ultimate.context`) stands out in colour. A press opens
 its panel, which then begins with **Self-improve, then compact** and **Compact now**. Each sends that as your message; what @ultimate does then is in
 `ultimate.agent`'s README.
 
 - Closing the panel sends nothing, and the hint stays.
 - **Not this time** sends nothing either, and takes the hint away.
 - A press on one of the three buttons counts for everybody. The hint comes again once the context fell more than 10 points below the line and passed it anew.
-- It is the automation "Compaction nudge" of the project: an Editor can pause it there or change the percentage under ⋯. It can't be deleted.
-- People who may write to the session get the hint. Ultimate above the projects has none, and nobody has one while `ultimate.context` is off.
+- It is the automation "Compaction nudge" of the project: an Editor can pause it there with its switch, or change the percentage in what its row opens. It can't be deleted. Ultimate above the projects has its own in the Automations at the top of the Pi, which the menu of its row in the sidebar opens; only owners see it there, as only they read that session.
+- People who may write to the session get the hint, and nobody while `ultimate.context` is off.
 
 **By itself.** While the hint stands and nobody writes, @ultimate does the first of the two by itself 50 minutes after its newest request; the panel says at what time. An hour after that request
 its prompt cache is gone, and the next message would write the whole conversation into it anew.
@@ -106,18 +106,23 @@ By the role at the session the automation sends to:
 | --- | --- | --- | --- |
 | See its automations and who made them | yes | yes | yes |
 | Make one | no | yes | yes |
-| Change, pause, resume, run or delete | no | those they made or set | all |
+| Change, resume or run | no | those they made or set | all |
+| Pause or delete | those they made or set | those they made or set | all |
 
-- Who made or set one can still pause and delete it as a Viewer.
+- **A Viewer** has them from before, when they could write here. The page then offers only the two that stop one.
 - **It runs on the right of whoever set it last.** If that person may no longer write to the session, it sends nothing, pauses and says why.
-- **An agent acts for the person who asked it,** and both need the right. An automation's message counts as from the person it runs for.
+- **An agent acts for the person who asked it,** and both need the right. That is whoever wrote to it or answered its question last. An automation's message counts as from the person it runs for.
+- **Where it goes by the words of several people, it does only what each of them may:** whoever answered and whoever wrote what the question came from, all who wrote since its last final answer, and, once a message brought along what people said to each other, all who chatted here before. After an answer to a question by Pi Roam's own tool, which `ultimate.ask` replaces, that is all who ever wrote here. What it sets then
+  stands on the right of all of them, at each fire too. It is that of the person the agent acted for: they alone may change it as their own, and its cards go to them.
+- **A request ends with the agent's final answer.** What wakes the agent later, such as a helper's report, a test's end or a landing, has nobody's right: it can set, change and delete plain automations as far as whoever asked for the work before may, and no
+  script. Set so, an automation's own message lends nobody's right either. A report that comes while the agent still works belongs to the request.
 - **A card** is answered by the person it was sent to, while they may write to the session. It is taken back when they no longer may, at the next look, and when the automation is deleted. As with every request of Pi Roam's, what they were sent stays in their Inbox's History.
 - **News counts as from nobody,** handed over by a person or not. In the run it wakes, tools that act only on a person's or an owner's word refuse, and no script can be set, changed or taken away. Nor can an agent in a run nobody asked for send an automation that counts as from a person before its time.
-- **A script** is set and changed only by an agent, in a run a person asked for, while that agent may run commands on This device. It is asked again before each look; without it the automation pauses and says why. An Editor who
+- **A script** is set and changed only by an agent, in a run a person asked for, while that agent may run commands on This device. Such a run begins with that person's own message, their answer to the agent's card, or an automation that runs for them, and ends with the agent's final answer: a helper's report or a landing that wakes it afterwards isn't one, nor is another session's agent passing on their words. A refusal says which of the two was missing: a run a person asked for (the agent then asks them to say it in a message of their own) or the agent's commands on This device. It is asked again before each look; without it the automation pauses and says why. An Editor who
   resumes one has it run on theirs, with the agents of its session. Whoever may read the session now can read the script, its runs and the news, nobody else, not even who set it.
 - Waiting for a session's answer needs the right to read that session.
-- **What it can't know:** Pi Roam doesn't tell the server which person caused a run. The session reads it from its chat, so a message by somebody else during a run counts for the
-  rest of that run.
+- **What it can't know:** Pi Roam doesn't tell the server which person caused a run. The server reads it from the call's chat, as crew does (`plugins/shared/asked.ts`), so a message by somebody else during a run counts for the
+  rest of that run, which then does only what both may.
 
 ## Limits
 

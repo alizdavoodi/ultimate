@@ -21,7 +21,6 @@ import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { type Doing, NowParts } from "../agent/contract.server.ts";
 import { OpenSessions, WakesLater } from "../branches/contract.server.ts";
-import { BusyWork } from "../loader/contract.server.ts";
 import { ownWorker } from "../shared/admit.ts";
 import { agentsOf } from "../shared/agents.ts";
 import { serveAgents } from "./agents-server.ts";
@@ -36,6 +35,7 @@ import { serveRunning } from "./running-server.ts";
 import { serveRuns, TestRuns } from "./runs.ts";
 import { HandoffStore, serveSide } from "./side-server.ts";
 import { TestsNow } from "./sidebar.ts";
+import { serveWatch } from "./watch.ts";
 
 const Switches = crewPlugin.thingValue(CrewToolsKind, "switches", switchesValue(CREW_SWITCHES));
 
@@ -54,13 +54,18 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(HandoffStore, {})).forget({ session }, ctx);
 		await (await ctx.get(CrossStore, {})).forget({ session }, ctx);
 	});
-	self.contribute(NowParts, { name: crewPlugin.name, lines: helpersOf, everywhere: testsNow });
+	const watch = serveWatch(host);
+	self.contribute(NowParts, {
+		name: crewPlugin.name,
+		lines: async (session, ctx) => [...(await helpersOf(session, ctx)), ...(await watch.lines(session))],
+		everywhere: async (ctx) => [...(await testsNow(ctx)), ...(await watch.everywhere())],
+		above: watch.above,
+	});
 	// Registries are read from an object's `self`.
 	contribute(host, crewPlugin.id("wakes"), (part) => {
 		const runtime = part.registry(ServerRuntime);
 		part.contribute(WakesLater, (session, ctx) => testWakes(session, runtime.value.host, ctx));
 	});
-	self.contribute(BusyWork, async (ctx) => (await ctx.get(TestRuns, {})).busy({}, ctx));
 	host.serve(
 		Tests,
 		({ session }, _principal, _admitted, self) => {

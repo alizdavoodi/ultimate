@@ -119,7 +119,7 @@ const StateV2 = union([
 export const AsksV2 = evolveTable(AsksV1, (t) =>
 	t.json("state", json(StateV2, { version: 2, migrate: (old) => old as Static<typeof StateV2> })),
 );
-const Asks = evolveTable(AsksV2, (t) =>
+export const Asks = evolveTable(AsksV2, (t) =>
 	t.json(
 		"state",
 		json(AskState, {
@@ -168,7 +168,7 @@ export const DraftsV2 = evolveTable(DraftsV1, (t) =>
 		json(union([DraftV2, nul()]), { version: 2, migrate: (old) => old as Static<typeof DraftV2> | null }),
 	),
 );
-const Drafts = evolveTable(DraftsV2, (t) =>
+export const Drafts = evolveTable(DraftsV2, (t) =>
 	t
 		.json(
 			"draft",
@@ -513,7 +513,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						asks,
 						query(Asks).where((each) => eq(each.session, session)),
 					))
-						if (state.kind === "answered" && asked.conversation === conversation) {
+						if (state.kind === "answered" && asked.conversation === conversation && mentionsIn(state.reply)) {
 							const { text, mentions } = answeredWords(state, asked.text, asked.questions);
 							if (mentions !== undefined) given.push({ person: state.person, text });
 						}
@@ -617,3 +617,7 @@ function endOf(outcome: RequestOutcome): AskState {
 		reply: (first?.answer ?? outcome.result) as Reply,
 	};
 }
+
+/** Whether an answer's words mention something: only those came to the agent as a message. */
+const mentionsIn = ({ answers, noteMentions }: Reply) =>
+	(noteMentions?.length ?? 0) > 0 || answers.some(({ mentions }) => (mentions?.length ?? 0) > 0);

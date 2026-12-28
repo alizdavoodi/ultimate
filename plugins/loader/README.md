@@ -8,13 +8,14 @@ project's @ultimate. On any other Pi it does nothing.
 - **Which repository:** the Repository (`ultimate.branches`) of a project right below Pi, if plugins of this Pi run from its folder and its target branch is checked out there.
 - **When:** it looks every 2 seconds whether the target moved, whoever moved it: the lander, a commit or a pull. Commits that touch no plugin load nothing.
 - **How:** with Pi Roam's own Apply. Agents go on, open pages load the new code. It never restarts the Pi.
-- **What waits:** server code of `agent`, `branches`, `crew`, `loader` or `shared`, and changes of `package.json` or a lock file, wait until nothing is being started, landed or tested, an hour at most. Reloading
-  them would begin a landing's checks again and cut a test off. (So a `.ts` file in these folders must not import a `.tsx` file: page files don't wait.)
+- **At once:** it waits for no work under way. A reload leaves a landing's check and an agent's test run running (`lasting` in `shared/command.ts`), and the new code of `ultimate.branches` or `ultimate.crew` takes them over
+  in the same server process. A check goes on only while the target stays where it was: what landed on the repository it checks moves that, and its checks begin again on the new target anyway. What else a reload
+  cuts off begins again: the setup commands of a branch being started or of the lander's worktree, git's steps. Only a restart of the Pi ends a test run (its agent is told) and begins a check again.
 - **Only what is committed:** while the plugins' folder has uncommitted changes, or a plugin elsewhere in this Pi was edited, it waits, and says so after a minute.
 - **Packages first:** if the lock file asks for others than are installed, it runs `npm ci --ignore-scripts` in a clone, 5 minutes at most, and swaps the result in. If that fails, the old packages and the old code
   stay. Pi Roam's label "needs install" then goes only with the patch needs-install (`upstream/README.md`), or in Pi Roam 1.12; else it stays until a restart and means nothing.
 - **A copy first:** if code changed that may store data, every store is copied before the load. The last 3 copies are in `ultimate-loader/` in the Pi's state folder
-  (`pi-roam paths`). **They hold the Pi's sign-ins:** never copy them elsewhere. Without a copy nothing is loaded.
+  (`pi-roam paths`); a load that is called off after its copy takes back only that one. **They hold the Pi's sign-ins:** never copy them elsewhere. Without a copy nothing is loaded.
 - **Once per commit:** one that fails isn't tried again; the next one is. A copy that failed is tried again every minute, packages with the next commit or start. What still isn't running after 3 minutes,
   as after a load that cut a session off, is applied once more.
 
@@ -22,14 +23,20 @@ project's @ultimate. On any other Pi it does nothing.
 
 @ultimate gets a card with the commit, what failed where and where the copy is, and is asked to have it repaired. It hears once of:
 
-- a plugin that doesn't build or load, on the server, in a session or on an owner's page;
+- a plugin that doesn't build or load, on the server, in a session or on an owner's page. Session code that doesn't build is told before any session runs it only from Pi Roam 1.12 on;
 - a part of an owner's page that throws while it draws;
 - `ultimate.agent` or `ultimate.branches` loaded but silent, as after going back past a change of stored data;
+- an object of a plugin of ours that loaded and then fails to start, on the server or in a session: a store whose tables refuse its code, code that throws at its start. Pi Roam lists such a plugin as loaded and
+  says so only in the server's log (`activation_failed`, `object_failed`), so the loader reads that log at each look. It counts from the line until a load changes that plugin's `server.ts` or `worker.ts`, or what they
+  import, which starts its objects again: if it still fails, the log says so again at once. A load that changed only its page keeps it, a restart forgets it. Lines from before the last such load don't count:
+  when that was, git's record of the branch says, so that a loader loaded anew since doesn't take a mended failure for a new one;
 - packages that could not be installed, and a load that has to wait or that Pi Roam could not do.
 
 **A session that was only cut off** by a load restarts by itself. If another session took the new code in the same load, the card says that there is nothing to repair; else it counts as a failure, since broken code looks the same. The patch lost-message (`upstream/README.md`), or Pi Roam 1.12, removes one cause of that.
 
-**What it doesn't see:** code that loads and does the wrong thing, other plugins that load and refuse their data, and everything while the server or the sessions' processes don't start. If it is broken itself, it can't say so: its repair is loaded
+**What it doesn't see:** code that loads and does the wrong thing, other plugins that load and refuse their data, an object of ours that is only waiting or failing for a while (Chord tries those again by
+itself), a failure of ours that mends itself without a load (it is told until the next load of that plugin or a restart), every object failure while the server runs without its log (`pi-roam server` in a terminal) or the log is
+written faster than 4 MB between two looks, a request type whose schema changed under the same version (Pi Roam says so only in the server's log), and everything while the server or the sessions' processes don't start. If it is broken itself, it can't say so: its repair is loaded
 by itself while its old code still runs, else somebody presses Apply.
 
 ## What was broken, and who could repair it
@@ -47,10 +54,19 @@ Each was tried once: the break loaded, the server started anew on it, then repai
 | `shell` throws | Pi Roam's own page or sidebar | @ultimate |
 | `branches` loads but can't land | everything else | @ultimate, with a revert in the checkout |
 
+## What owners see
+
+The status bar (`plugins/bar/README.md`) shows owners the newest load: coming, loading, loaded or failed, with its commits and the plugins they change. It is kept in the server's memory, where the code that a load puts in
+place goes on with it, and ends with the next good load; a restart forgets it, but for what fails since the start: that counts as a load. A load ended once Pi Roam records an apply that settled after it began. Failed means that something of the repository's plugins fails since, as
+@ultimate's card says, or that Pi Roam couldn't apply it or its packages couldn't be installed. A load that is only repeated after 3 minutes isn't shown anew.
+
 ## What @ultimate knows by itself
 
-The `<now>` before its messages has a line on what landed and doesn't run yet: each commit's title and hash, and what the load waits for or which plugins fail to load. No line: all of it runs. A commit that
+The `<now>` before its messages has a line on what landed and doesn't run yet: each commit's title and hash, and what the load waits for or which plugins fail to load or don't answer, and which objects of ours
+loaded and fail to start, with why. No line: all of it runs. A commit that
 touches no plugin is never in it, and one from a branch that was private when it landed is only counted.
+
+The Ultimate above all projects gets the same lines of every project, each beginning with the project's name.
 
 ## Who may do what
 
@@ -62,10 +78,6 @@ It acts for the project; there is nothing to press or to set. Its card names a s
 - Two repositories with plugins of one Pi are loaded together, once both have their packages.
 - A file saved during the load itself may be loaded although it isn't committed; @ultimate is told.
 - A commit that lands while the one before is being loaded may run before its own copy is taken.
-
-## For other plugins
-
-`contract.server.ts`: contribute to `BusyWork` a function that says whether work runs now that a reload of your plugin would cut off. `ultimate.branches` and `ultimate.crew` do.
 
 ## When it is off
 

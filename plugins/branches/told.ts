@@ -11,7 +11,6 @@ import {
 	type PiRoamPrincipal,
 	reportError,
 	type SessionId,
-	ThingsList,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
@@ -21,13 +20,14 @@ import { type Doing, GlobalNow, NowParts, projectsHere } from "../agent/contract
 import { type StandingId, StandingKind } from "../agent/contract.ts";
 import { unmarked } from "../shared/first-words.ts";
 import { asksPeople } from "../shared/questions.ts";
+import { nearest } from "../shared/things.ts";
 import { ArchivedNow, chatOf } from "./chats.ts";
-import { Coordinators } from "./contract.server.ts";
+import { BranchStarter, Coordinators } from "./contract.server.ts";
 import type { Branch, BranchId, RepositoryId } from "./contract.ts";
 import { type Chat, LISTED, type Listed, refused, repositoryOf, type Said, Told } from "./own.ts";
 import { branchesPlugin } from "./plugin.ts";
 import { isPrivate, readersOf } from "./readers.ts";
-import { asSeen } from "./sight.ts";
+import { seenBy } from "./sight.ts";
 import { BranchesStore } from "./stored.ts";
 
 type Root = Ctx<PiRoamPrincipal>;
@@ -80,6 +80,10 @@ export function serveTold(host: FacetHost<PiRoamPrincipal>): void {
 					private: listed.private,
 				})),
 	}));
+	host.serve(BranchStarter, ({ session }) => ({
+		read: async (_args, root) =>
+			(await (await root.get(BranchesStore, {})).workedOn({ session }, root))?.branch.startedBy || null,
+	}));
 	// Registries are read from an object's `self`.
 	contribute(host, branchesPlugin.id("now"), (part) => {
 		const runtime = part.registry(ServerRuntime);
@@ -96,10 +100,15 @@ type ToldBranch = { readonly listed: Listed; readonly branch: Branch };
 /** `told` as `session`'s `list` answers them: an unfinished one's reason also says that it waits for people. */
 async function listOf(session: SessionId, told: ToldBranch[], host: Host, root: Root): Promise<Listed[]> {
 	const waiting = await waitingIn((await repositoryOf(session, root))?.repository, root);
+	const store = await root.get(BranchesStore, {});
 	const branches: Listed[] = [];
 	for (const { listed, branch } of told) {
 		const people = listed.private || isFinished(branch) ? "" : await waitsForPeople(branch, waiting, host, root);
-		branches.push({ ...listed, reason: [listed.reason, people].filter(Boolean).join("; ") });
+		// Only whose branch it is, or who started it, reads why the lander refused it.
+		const refused =
+			!listed.private && branch.last?.outcome === "failed" && (listed.yours || branch.startedBy === session);
+		const output = refused ? await store.output({ submission: branch.last!.submission }, root) : "";
+		branches.push({ ...listed, output, reason: [listed.reason, people].filter(Boolean).join("; ") });
 	}
 	return branches;
 }
@@ -142,10 +151,13 @@ async function toldTo(session: SessionId, root: Root): Promise<ToldBranch[]> {
 	const store = await root.get(BranchesStore, {});
 	const { items } = await store.stored.ofRepository.page({ repository: found.repository }, ALL, root);
 	const readers = await readersOf(session, root);
+	const seen = await seenBy({ kind: "agent", session }, false, root);
 	const told: ToldBranch[] = [];
 	const titles = new Map<string, string>();
+	// Whom each waits for, which `seen` leaves out unless that one is seen too.
+	const waitsFor = new Map(items.map(({ branch }) => [branch.branch, branch.waitsFor]));
 	for (const row of items) {
-		const branch = await asSeen(row, { kind: "agent", session }, false, root);
+		const branch = seen(row);
 		if (branch === undefined) continue;
 		const yours = branch.session === session;
 		const { state, cleanup } = branch;
@@ -163,7 +175,6 @@ async function toldTo(session: SessionId, root: Root): Promise<ToldBranch[]> {
 			told.push({ listed: { ...listed, private: true }, branch });
 			continue;
 		}
-		const wasRefused = branch.last?.outcome === "failed" && (yours || branch.startedBy === session);
 		titles.set(branch.branch, branch.title);
 		told.push({
 			listed: {
@@ -175,7 +186,8 @@ async function toldTo(session: SessionId, root: Root): Promise<ToldBranch[]> {
 				session: branch.session ?? "",
 				yours,
 				reason: branch.problem || branch.stopped?.reason || (branch.last?.reason ?? ""),
-				output: wasRefused ? await store.output({ submission: branch.last!.submission }, root) : "",
+				// `list` alone tells it, of those it names.
+				output: "",
 				landed: branch.last?.landed ?? "",
 				cleanup,
 				private: false,
@@ -185,7 +197,7 @@ async function toldTo(session: SessionId, root: Root): Promise<ToldBranch[]> {
 	}
 	// Once it is known which others may be named here.
 	for (const { listed, branch } of told) {
-		const other = items.find((row) => row.branch.branch === branch.branch)?.branch.waitsFor;
+		const other = waitsFor.get(branch.branch);
 		if (!other || listed.private || !isResting(branch)) continue;
 		const title = titles.get(other);
 		listed.reason = title === undefined ? "waits for another branch" : `waits for the branch "${title}"`;
@@ -315,11 +327,8 @@ async function namedOf(session: SessionId, named: string, root: Root): Promise<L
 
 /** The @ultimate in effect at `workspace`: the nearest there or above. */
 async function ultimateAt(workspace: WorkspaceId, root: Root): Promise<StandingId | undefined> {
-	const things = await root.get(ThingsList, { workspace, kind: StandingKind.name, from: "" });
-	const listed = await things.list.watch(root);
-	await listed.stop();
-	const nearest = listed.value.rows.findLast((row) => !row.hidden);
-	return nearest && idOf(StandingKind, nearest);
+	const row = await nearest(workspace, StandingKind.name, "", root);
+	return row && idOf(StandingKind, row);
 }
 
 const WORDS: Readonly<Record<Branch["state"], string>> = {

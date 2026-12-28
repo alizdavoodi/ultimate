@@ -19,7 +19,6 @@ import {
 	nul,
 	obj,
 	opt,
-	type PersonId,
 	type PiRoamPrincipal,
 	reportError,
 	SessionId,
@@ -27,7 +26,7 @@ import {
 	union,
 	until,
 } from "@earendil-works/pi-roam/v1";
-import { conversationId, drawnInput, inputAuthor, inputDraft } from "@earendil-works/pi-roam/v1/harness";
+import { conversationId, conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import { chord, LiveDoc, type ToolExecutionApi, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
@@ -39,7 +38,6 @@ import {
 	thingHarness,
 	thingTools,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { AnswerEntry } from "../ask/contract.ts";
 import { askedAtIn, BY_SELF_TEXT, NUDGE_NAME } from "./by-self.ts";
 import {
 	Attempt,
@@ -61,7 +59,7 @@ import {
 } from "./contract.ts";
 import { Judges } from "./contract.worker.ts";
 import { followFullness } from "./fullness.ts";
-import { BySelf, Judging, ListOf } from "./own.ts";
+import { AskedBy, BySelf, Judging, ListOf } from "./own.ts";
 import { automationsPlugin } from "./plugin.ts";
 import { durationOf, instantOf, REARM, type Schedule, ScheduleError, wordsOf } from "./schedule.ts";
 import { setterOf } from "./setter.ts";
@@ -287,42 +285,33 @@ function sessionOfCaller({ principal }: Ctx<PiRoamPrincipal>): SessionId {
 
 /** The project's list, held for one call; made first with `make`. */
 async function project(make: boolean, ctx: Ctx<PiRoamPrincipal>) {
-	const id = await (await ctx.get(ListOf, { session: sessionOfCaller(ctx) })).open({ make }, ctx);
+	const id = await listOf(make, ctx);
 	return id === null ? undefined : getThingWith(ScheduleKind, id, "write", ctx);
 }
 
-/**
- * The person this run is for: the newest input's, or the one whose automation sent it. A report (a subagent's, another
- * plugin's) belongs to the work before it. Another session's agent speaks for nobody Pi Roam names.
- */
-async function askerOf(
-	api: Pick<ToolExecutionApi, "commit" | "conversationId">,
-	context: Context,
-): Promise<{ asker?: PersonId }> {
-	const asker = await api.commit(async (tx) => {
-		const query = { conversationId: api.conversationId, order: "descending" } as const;
-		let page = await tx.scanEntries(query, 50);
-		for (;;) {
-			for (const entry of page.items) {
-				// An answer goes with the message the question came from.
-				if (entry.kind === AnswerEntry.kind) continue;
-				const author = inputAuthor(entry);
-				const fired = drawnInput(entry);
-				if (entry.kind === Fired.kind && fired !== undefined) return (fired.data as FiredData).person;
-				if (author?.kind === "person") return author.person;
-				if (author?.kind === "agent") return null;
-			}
-			if (page.next === undefined) return null;
-			page = await tx.scanEntries(query, 50, page.next);
-		}
-	}, context);
-	return asker === null ? {} : { asker };
+/** The same for what only reads, which needs no more; never made. */
+async function looking(ctx: Ctx<PiRoamPrincipal>) {
+	const id = await listOf(false, ctx);
+	return id === null ? undefined : getThingWith(ScheduleKind, id, "read", ctx);
 }
+
+const listOf = async (make: boolean, ctx: Ctx<PiRoamPrincipal>) =>
+	(await ctx.get(ListOf, { session: sessionOfCaller(ctx) })).open({ make }, ctx);
+
+/** Whose word stands behind tool call `api`, read by the server (`AskedBy`). */
+const askersOf = (api: Pick<ToolExecutionApi, "conversationId" | "taskId">, context: Context) =>
+	chord(async (ctx) => {
+		const conversation = conversationKey(api.conversationId);
+		return (await ctx.get(AskedBy, { session: sessionOfCaller(ctx) })).askers(
+			{ conversation, task: Number(api.taskId) },
+			ctx,
+		);
+	}, context);
 
 const LOOKS = {
 	script: described(
 		str({ min: 1, max: 20_000 }),
-		"JavaScript (an ES module, run by Node) that looks first: `text` then goes out only with news. It reads `{ seen }` as JSON from stdin, null the first time, and prints `{ seen, news: [{ title, text?, url?, asks? }], over? }`, or `{ signedOut: why }`. Read the doc `ultimate.automations:choose` first, and try it with `try`.",
+		"JavaScript (an ES module, run by Node) that looks first: `text` then goes out only with news. It reads `{ seen }` as JSON from stdin, null the first time, and prints `{ seen, news: [{ title, text?, url?, asks? }], over? }`, or `{ signedOut: why }`. Read the doc `ultimate.automations:choose` first, and try it with `try`. Only in the run that a person's message or answer to your card began, before your final answer: a report that wakes you later can't set one.",
 	),
 	tells: described(
 		str({ min: 1, max: 500 }),
@@ -396,7 +385,7 @@ function create() {
 			const schedule = scheduleOf(when);
 			const look = lookOf({ script, tells, judge, news, signIn });
 			if (schedule === undefined) throw wrong("say when: one of in, at, every, cron, answers and context");
-			const asked = await askerOf(api, context);
+			const asked = await askersOf(api, context);
 			return answered(
 				await chord(async (ctx) => {
 					const made = {
@@ -423,10 +412,10 @@ function list() {
 		scope: "main",
 		replay: "safe",
 		execute: async (_args, api, context) => {
-			const asked = await askerOf(api, context);
+			const asked = await askersOf(api, context);
 			return answered(
 				await chord(async (ctx) => {
-					const rows = (await (await project(false, ctx))?.list(asked, ctx)) ?? [];
+					const rows = (await (await looking(ctx))?.list(asked, ctx)) ?? [];
 					return { automations: rows.slice(0, LISTED).map(told), more: rows.length > LISTED };
 				}, context),
 			);
@@ -436,7 +425,15 @@ function list() {
 
 /** The list for a call on an automation there is. */
 async function held(ctx: Ctx<PiRoamPrincipal>) {
-	const found = await project(false, ctx);
+	return there(await project(false, ctx));
+}
+
+/** The same, to read it. */
+async function seen(ctx: Ctx<PiRoamPrincipal>) {
+	return there(await looking(ctx));
+}
+
+function there<T>(found: T | undefined): T {
 	if (found === undefined) throw forbidden("automations: this project has none");
 	return found;
 }
@@ -467,7 +464,7 @@ function update() {
 			context,
 		) => {
 			const schedule = scheduleOf(when);
-			const asked = await askerOf(api, context);
+			const asked = await askersOf(api, context);
 			const change = {
 				automation,
 				...(name === undefined ? {} : { name }),
@@ -509,7 +506,7 @@ function one(verb: keyof typeof VERBS) {
 		structuredOutputSchema: obj({ done: bool() }),
 		scope: "main",
 		execute: async ({ automation }, api, context) => {
-			const args = { automation, ...(await askerOf(api, context)) };
+			const args = { automation, ...(await askersOf(api, context)) };
 			await chord(async (ctx) => {
 				const found = await held(ctx);
 				await found[verb === "delete" ? "remove" : verb](args, ctx);
@@ -533,7 +530,7 @@ function attempt() {
 		structuredOutputSchema: Attempt,
 		scope: "main",
 		execute: async ({ script, judge, seen }, api, context) => {
-			const asked = await askerOf(api, context);
+			const asked = await askersOf(api, context);
 			const look = { script, rule: "-", question: judge ?? null, to: "agent" as const, signIn: null };
 			return answered(
 				await chord(async (ctx) => {
@@ -585,10 +582,10 @@ function runs() {
 		scope: "main",
 		replay: "safe",
 		execute: async (args, api, context) => {
-			const asked = await askerOf(api, context);
+			const asked = await askersOf(api, context);
 			return answered(
 				await chord(async (ctx) => {
-					const found = await (await held(ctx)).runs({ ...args, ...asked }, ctx);
+					const found = await (await seen(ctx)).runs({ ...args, ...asked }, ctx);
 					return { runs: found.runs.map(toldRun), more: found.more };
 				}, context),
 			);
@@ -605,10 +602,10 @@ function script() {
 		scope: "main",
 		replay: "safe",
 		execute: async (args, api, context) => {
-			const asked = await askerOf(api, context);
+			const asked = await askersOf(api, context);
 			return answered(
 				await chord(
-					async (ctx) => ({ script: await (await held(ctx)).script({ ...args, ...asked }, ctx) }),
+					async (ctx) => ({ script: await (await seen(ctx)).script({ ...args, ...asked }, ctx) }),
 					context,
 				),
 			);

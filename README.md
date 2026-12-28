@@ -14,8 +14,9 @@ It is a set of plugins for [Pi Roam](https://github.com/earendil-works/pi/tree/m
 the agents, connects them to a model such as Claude or GPT, and gives you the page in your browser. Ultimate adds the lasting conversation, the landing and the
 overview. You can invite others to a project and give them a role.
 
-**This is early.** Everything is version 0.x and changes often. Its maker works with it on Linux, and the installer was tried on that one machine only. Nobody has tried it on a
-Mac or on an ARM machine yet, nor on a machine that isn't the maker's. Please [say so](CONTRIBUTING.md) when something breaks.
+**This is early.** Everything is version 0.x and changes often. Its maker works with it on Linux. The installer was tried there, and in fresh Debian containers on Linux:
+the curl line from zero, as an update over an older release and taken off again with `undo --all`, and `npx ultimate` from zero. Nobody has tried it on a Mac, on an ARM machine or on a
+rented server yet. Please [say so](CONTRIBUTING.md) when something breaks.
 
 This branch changes many times a day. The command that installs the whole of Ultimate brings the last release, not the newest commit here.
 
@@ -35,12 +36,8 @@ On a phone the same sidebar tells you who needs you:
 
 ## Install
 
-You need a Mac or a Linux machine with git 2.36 or newer, access to a model (a login of the `claude` command, or an account or key with
-another provider), and Pi Roam 1.10 or a later 1.x, from its own installer or from npm. If Pi Roam isn't there yet:
-
-```sh
-curl -fsSL https://pi.dev/roam/install.sh | sh
-```
+You need a Mac or a Linux machine with git 2.36 or newer and curl, and access to a model (a login of the `claude` command, or an account or key with
+another provider). Pi Roam 1.11 or a later 1.x, from its own installer or from npm, is used where it is there; else the command installs it from pi.dev.
 
 **Know what you allow.** Agents run commands on your machine as you, without a sandbox: they can reach what you can. Ultimate's code gets full access to your Pi Roam. Besides
 the @ultimate of each project there is one agent above all projects, called just **Ultimate**, which helps you run Pi Roam and may change all its settings. If that is too much for your
@@ -52,19 +49,26 @@ Then run this on the same machine:
 curl -fsSL https://raw.githubusercontent.com/HazAT/ultimate/roam-release/ultimate | sh
 ```
 
-It installs Ultimate's plugins and prints a link that signs you in.
+Where Node 20 or newer is installed, `npx ultimate` does the same (tried with Node 20 and 22); the curl line needs no Node at all, only curl and git. Both give the same result:
+the command itself runs on the Node that comes with Pi Roam. npm's `ultimate` is Ultimate 2 now; the Ultimate app of version 1 stays there as `npx ultimate@1`. Before it changes anything it says what it installs where. It installs Pi Roam with
+[pi.dev's own installer](https://pi.dev/roam) if it is missing, then Ultimate's plugins, and ends with how both stand and a link that signs you in.
+
+**It asks two things first,** from your terminal: your name and email for git, if git doesn't know them yet (agents can't commit their work without), and whether Pi Roam is to start
+with this computer (yes by default: a user service of systemd on Linux, of launchd on a Mac). Put `-s -- --yes` after `sh` to take the defaults; without a terminal it does that by itself and says how to set git's name.
+It also puts the command `ultimate` in `~/.local/bin`, beside `pi-roam`, and says which model providers it found on the machine: the `claude` command, a login of `codex`, Antigravity.
+Its last lines say how to get a new link (`pi-roam login --link`), how to open Ultimate on your phone (`pi-roam login --radius`, with a Radius account) and what to do after a restart.
 
 **It also has Pi Roam run from a changed copy.** A few things Ultimate does need [patches to Pi Roam](upstream/README.md). If yours came from pi.dev, the command makes a copy of it (about 300 MB),
 puts our finished files in, checks that the copy starts, and only then restarts Pi Roam from it. Your own Pi Roam stays beside it as it was. **The copy is used by every Pi you start with `pi-roam`,**
 from its next restart on, not only by the one you put Ultimate on. To leave the patches out, put `-s -- --without-patches` after `sh`;
 ones that are there already go with `undo --patches`, below.
 
-**To go back:** `~/.local/share/ultimate-roam/ultimate/ultimate undo` takes off Ultimate and the patches, `undo --patches` only the patches. Your chats stay, and so does the Claude Code plugin if it was on, as chats may use its models; the command says how to remove it. More on this, and on updates, is in
+**To go back:** `ultimate undo` takes off Ultimate, the patches and the service that starts Pi Roam, `undo --patches` only the patches, `undo --all` Pi Roam too where the command installed it. Your chats stay, and so does the Claude Code plugin if it was on, as chats may use its models; the command says how to remove it. More on this, and on updates, is in
 [scripts/install/README.md](scripts/install/README.md).
 
 ### Only some of the plugins
 
-Ten plugins need nothing else of Ultimate: ask, automations, threads, context, sounds, aloud, dictation, screen recordings, Claude Code and reader mode. To add only them to a Pi Roam, run this on its machine:
+Some plugins need nothing else of Ultimate: ask, automations, threads, context, sounds, read aloud, screen recordings, Claude Code, reader mode and video ([the list](#independent-plugins)). To add only them to a Pi Roam, run this on its machine:
 
 ```sh
 pi-roam plugin install git:github.com/HazAT/ultimate@roam
@@ -75,14 +79,19 @@ Screen recordings show no card that way ([why](plugins/recordings/README.md#limi
 **This way needs `npm`,** in the `PATH` Pi Roam was started with: pi.dev's installer doesn't bring it, and without it the command stops with "installing its dependencies failed" and Pi Roam's log says
 "spawn npm ENOENT". The command that installs the whole of Ultimate needs no `npm`.
 
-It brings all ten; switch off what you don't want on Pi Roam's Plugins page. If you want the whole of Ultimate later, run the command above: it takes this address off by itself, and settings and data stay.
+It brings all of them; switch off what you don't want on Pi Roam's Plugins page. If you want the whole of Ultimate later, run the command above: it takes this address off by itself, and settings and data stay.
+
+**A Pi Roam from npm** can also take all of Ultimate from npm's package: `pi-roam plugin install npm:ultimate`. Its Plugins page updates it then. That way gets no patches and no `ultimate update`,
+and taking it off there leaves Ultimate's Admin rights in place; the command above is the way we try end to end.
 
 ## First steps
 
-1. **Open the link and choose a model provider.** If the `claude` command is on that machine and logged in, one press has the agents answer through that login. You pay
+1. **Open the link and choose how Ultimate thinks.** What the machine has comes first: Claude Code, a ChatGPT plan where the `codex` command is logged in, a Google AI Ultra plan where Antigravity is. One press sets it up, with
+   the model Ultimate and its agents start on. With Claude Code the agents' requests go through the `claude` command's login; Anthropic meant its plans for its own apps and prefers an API key for other tools ([Terms](scripts/install/README.md#terms)). You pay
    the provider for what the agents use, and several at once use more. Ultimate shows the cost at list prices but sets no limit.
-2. **Press "New project" and pick the folder of a git repository** with at least one commit. The project gets its @ultimate by itself.
-3. **Add your checks,** the commands that must pass, such as your tests. Until there are some, changes land untested. Press "Add checks" in the empty chat, or ask @ultimate which commands fit. You enter them
+2. **Talk to Ultimate.** Open it on Home, where it says "Start here", and press "Get me started" or just write. Give it a folder or a GitHub address and it sets that up as a project with its own @ultimate, cloning the address where
+   needed. It asks where your code lives and how you like answers, and remembers both. "New project" on Home does the same from a folder you pick.
+3. **Add your checks,** the commands that must pass, such as your tests. Until there are some, changes land untested. Press "Add checks" in the project's empty chat, or ask its @ultimate which commands fit. You enter them
    in the project's Settings, under Repository.
 4. **Tell @ultimate what you want done.** Agents appear in the sidebar as it starts them. You can open each one, read along and write to it.
 
@@ -113,7 +122,7 @@ Each one can be switched off on Pi Roam's Plugins page. Chats and the other plug
 
 ### Ultimate's core and what needs it
 
-Together these make Ultimate. On the Plugins page they carry its U. Switch the core off, and Pi Roam offers to switch the twelve others off with it. Goals also needs automations, from the second table.
+Together these make Ultimate. On the Plugins page they carry its U. Switch the core off, and Pi Roam offers to switch the twelve others off with it.
 
 | Plugin | What it does | Without it |
 | --- | --- | --- |
@@ -123,7 +132,7 @@ Together these make Ultimate. On the Plugins page they carry its U. Switch the c
 | [functions](plugins/functions/README.md) | Small prompts for a cheap model: a plain line for a command, a short name for a session, and your project's own. On from the start, with a small model through Radius or OpenAI Codex where connected, else of your chats' provider and company | Commands stand there as they are written, and a session is called by its first message |
 | [goals](plugins/goals/README.md) | One goal per project with criteria and a report, also while you are away | No goals |
 | [specialists](plugins/specialists/README.md) | Agents that use what was built in a project, each for one kind of work, with its own skills, tools and memory | No rows for them; their chats are ordinary sessions |
-| [setup](plugins/setup/README.md) | The first page, and @ultimate for each new project | New projects are set up by hand |
+| [setup](plugins/setup/README.md) | The first page, and @ultimate for each new project | New projects are set up by hand, and agents can neither read nor change a project's settings or a coordinator's model |
 | [loader](plugins/loader/README.md) | Only for those who work on Ultimate with Ultimate: loads a change once it landed | You load it yourself, on the Plugins page |
 | [shell](plugins/shell/README.md) | The sidebar, the tabs, colours and type | Pi Roam's own look |
 | [transcript](plugins/transcript/README.md) | How a chat looks: runs, tool calls, messages between agents | Pi Roam's own look |
@@ -142,11 +151,11 @@ They work on any Pi Roam, also with the core switched off.
 | [threads](plugins/threads/README.md) | Takes one answer further in a side conversation | No side conversations |
 | [context](plugins/context/README.md) | How full a chat's context is and what it cost | Pi Roam's own figures |
 | [sounds](plugins/sounds/README.md) | Soft tones for questions, answers and landings; off until you switch them on | Silence |
-| [aloud](plugins/aloud/README.md) | Reads an answer with a voice of your device | No button |
-| [dictation](plugins/dictation/README.md) | A microphone in the message box; speech goes to OpenAI if you have a key there, else to your browser's own recognition | No button |
+| [aloud](plugins/aloud/README.md) | A key under an answer that reads it aloud again in your voice of voice mode ([badlogic.voice](https://github.com/badlogic/pi-roam-voice)), where that is installed | No key |
 | [recordings](plugins/recordings/README.md) | A screen recording from Hex, pasted as one file, is a card with its pictures and words | It is attached as any other file |
 | [claude-code](plugins/claude-code/README.md) | Claude's models through the `claude` command on your machine, with that command's own login | No Claude Code to choose; sessions that use it need another model |
 | [reader](plugins/reader/README.md) | On a phone, a button that hides everything but the conversation | No button |
+| [video](plugins/video/README.md) | Agents watch video files: frames with their seconds, and what is said, written down on this machine | Agents can't see a clip |
 
 ## Limits
 
@@ -156,8 +165,10 @@ They work on any Pi Roam, also with the core switched off.
   - What an agent did for an answer opens in a pane at the side, as in Pi Roam, instead of unfolding in the chat.
   - Your own messages don't say how full the context was, and nothing above an answer says which agent is speaking.
   - The instructions an agent works by are sent, unshown, to the browser of everyone who may read its chat. They include one line for each thing @ultimate remembered.
-  - Loading plugins while agents work can cut off a tool call or end a run.
+  - Loading plugins while agents work can end a run.
   - Text you typed can be lost in a few cases, such as sending without a connection.
+  - GPT-6 Astra, 6.2 Astra and 6.3 Astra under a ChatGPT login have 272,000 tokens of context, not 872,000.
+  - The message box takes files of up to 25 MB, and an upload is cut off after 5 minutes.
 - **Landing is an agreement, not a wall.** An agent that runs commands on your machine could write to your branch directly, past the checks.
 - **A command that uses too much memory is ended, not the whole Pi, but only on Linux with systemd.** The commands of one session together may use 40 % of the machine's memory, at least 4 GB; so may each
   check, setup command and background test. Several at that size at once can still fill the machine. On a Mac there is no limit, nor for a Pi Roam started over SSH or in a container
@@ -165,6 +176,7 @@ They work on any Pi Roam, also with the core switched off.
 - **While you work alone, changes land without asking you.** Once somebody who is no owner has a role, each new one waits for the yes of an owner. You are the owner of the Pi Roam you installed.
 - Pi Roam's page opens only on the machine it runs on, until you set up its remote access for your phone or other computers.
 - The page is in English and German. Agents get their instructions in English.
+- **No voice input yet.** Ultimate's own dictation is gone, and reading an answer aloud again needs voice mode too; their place goes to voice mode ([badlogic.voice](https://github.com/badlogic/pi-roam-voice)), which isn't in Ultimate's install yet: it comes with a later release, once it is tried on pi.dev's Pi Roam 1.12. Ultimate already draws it in its own look where it is installed.
 - An update of Pi Roam can break parts of the look. You then mostly see Pi Roam's own.
 
 ## Work on it

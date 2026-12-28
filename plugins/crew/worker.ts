@@ -13,7 +13,6 @@ import {
 	type PiRoamPrincipal,
 	type Reference,
 	reportError,
-	ThingsList,
 	until,
 	withAbortSignal,
 	withTicks,
@@ -45,15 +44,18 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { StandingKind } from "../agent/contract.ts";
 import { isCoordinator, RepositoryKind } from "../branches/contract.ts";
+import { unlessEnded } from "../shared/errors.ts";
 import { limitSession } from "../shared/memory-group.ts";
 import { isRewritten } from "../shared/rewritten.ts";
+import { nearest } from "../shared/things.ts";
 import { serveCrossMentions, serveCrossWorker } from "./at-worker.ts";
 import { commandLimit } from "./command-limit.ts";
 import { CREW_SWITCHES, CrewToolsKind } from "./contract.ts";
 import { FamiliesKind } from "./families.ts";
+import { serveHands } from "./hands-worker.ts";
 import { memoryWords } from "./memory.ts";
 import { needsOf } from "./needs.ts";
-import { AgentsOf, Reach } from "./own.ts";
+import { AgentsOf, Reach, Working } from "./own.ts";
 import { crewPlugin } from "./plugin.ts";
 import {
 	EDITING_PRINCIPLES,
@@ -77,6 +79,9 @@ const PRINCIPLES_KEY = "principles";
 const OWN_KEY = "project_helpers";
 const SIDE_KEY = "side_conversation";
 
+/** What a helper of @ultimate gets without a list: no tool that is refused to it. */
+const LOOK = EDIT.filter((tool) => !REFUSED.includes(tool));
+
 /** How long to wait for the server's list, and for an @ultimate it lists to be held, in ms. */
 const LOAD_MS = 10_000;
 
@@ -91,6 +96,7 @@ const callOf = ({ conversationId, taskId }: HookApi) => ({
 
 export default defineFacet((host, self) => {
 	serveCrossWorker(host);
+	serveHands(host);
 	serveCrossMentions(self);
 	// Registries are read from an object's `self`.
 	contribute(host, crewPlugin.id("agent"), (part) => {
@@ -147,12 +153,7 @@ export default defineFacet((host, self) => {
 		/** Whether the server lists a thing of `kind` in effect here. */
 		const listed = (kind: KindName) =>
 			runtime.host.root(
-				async (ctx) => {
-					const things = await ctx.get(ThingsList, { workspace: session, kind, from: "" });
-					const found = await things.list.watch(ctx);
-					await found.stop();
-					return found.value.rows.some((row) => !row.hidden);
-				},
+				async (ctx) => (await nearest(session, kind, "", ctx)) !== undefined,
 				withAbortSignal(AbortSignal.timeout(LOAD_MS), BACKGROUND_CONTEXT),
 			);
 		const standing = standingOf(session, {
@@ -160,7 +161,7 @@ export default defineFacet((host, self) => {
 			listed: () => listed(StandingKind.name),
 			loaded: async () => {
 				const context = withAbortSignal(AbortSignal.timeout(LOAD_MS), BACKGROUND_CONTEXT);
-				await until(held, (holding) => ultimateOf(holding) !== undefined, context).catch(() => {});
+				await until(held, (holding) => ultimateOf(holding) !== undefined, context).catch(unlessEnded(context));
 			},
 		});
 		/** Asks the server which sessions this one's agents may turn to. */
@@ -238,7 +239,14 @@ export default defineFacet((host, self) => {
 
 		part.contribute(HarnessPlugins, [
 			memoryWords(),
-			commandLimit(),
+			commandLimit((conversation) => {
+				const told = withAbortSignal(AbortSignal.timeout(LOAD_MS), BACKGROUND_CONTEXT);
+				runtime.host
+					.root(async (root) => (await root.get(Working, { session })).working({ conversation }, root), told)
+					// The server may be loading this plugin anew: the next look tells it again.
+					// biome-ignore lint/plugin/silent-catch: the server may be loading this plugin anew: the next look tells it again.
+					.catch(() => {});
+			}),
 			defineExtension({
 				name: crewPlugin.id("way-of-working"),
 				sections: [principles, side, helpers],
@@ -254,7 +262,8 @@ export default defineFacet((host, self) => {
 							// Pi Roam gives a helper all its starter's tools when none are named. A fork needs them for its cache.
 							if (name === SPAWN && args.tools === undefined && args.context !== "fork") {
 								const now = await standing();
-								if (now === "ultimate" || now === "member") return { arguments: { ...args, tools: EDIT } };
+								if (now === "ultimate") return { arguments: { ...args, tools: LOOK } };
+								if (now === "member") return { arguments: { ...args, tools: EDIT } };
 							}
 							const targets = targetsOf(name, args);
 							if (targets.length === 0 && !(await isGlobal(context))) return undefined;
@@ -298,25 +307,30 @@ export default defineFacet((host, self) => {
 		thingHarness(part, CrewToolsKind, (things) => {
 			const nearest = things.at(-1);
 			const use = nearest && withTicks(nearest.ref, "use");
-			if (nearest === undefined || use === undefined) return {};
 			const at = repository();
 			const mine = at && withTicks(at.ref, "work")?.mine;
+			const ultimate = ultimateOf(held.value)?.session;
+			const side = [
+				againWhen([held], isSide),
+				againWhen([noBranches], isSide),
+				...(mine ? [againWhen([mine], isSide)] : []),
+				...(ultimate ? [againWhen([ultimate], isSide)] : []),
+			];
+			// The key below the message box and the side prompt stay where the crew tools are off: so does the draft.
+			const draft = isSide() ? [draftForUltimate()] : [];
+			if (nearest === undefined || use === undefined) return { again: againAll(...side), tools: draft };
 			const off = use.disabled.value;
 			const isDirect = isCoordinator(mine?.value ?? null);
-			const ultimate = ultimateOf(held.value)?.session;
 			return {
 				...(off.includes("manage") && { kindTools: "withheld" as const }),
 				again: againAll(
 					againWhen([use.disabled], (now) => now.join()),
 					againWhen([held], repository),
 					...(mine ? [againWhen([mine], isCoordinator)] : []),
-					againWhen([held], isSide),
-					againWhen([noBranches], isSide),
-					...(mine ? [againWhen([mine], isSide)] : []),
-					...(ultimate ? [againWhen([ultimate], isSide)] : []),
+					...side,
 				),
 				tools: [
-					...(isSide() ? [draftForUltimate()] : []),
+					...draft,
 					...tools
 						.filter(({ name }) => !off.some((verb) => name === agentTool(CrewToolsKind.name, verb)))
 						.map((tool) => {
@@ -355,6 +369,7 @@ function switched(
 		...tool,
 		execute: async (args, api, context) => {
 			// A link down for a moment says nothing about what is given here.
+			// biome-ignore lint/plugin/silent-catch: a link down for a moment says nothing of what is given; the check below decides.
 			await until(ref.state, ({ kind }) => kind !== "loading", context).catch(() => {});
 			context.abortSignal?.throwIfAborted();
 			if (inEffect() !== thing) throw forbidden(`${tool.name} comes from tool switches no longer in effect`);

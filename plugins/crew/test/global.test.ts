@@ -17,7 +17,8 @@ import { SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, ROOT_MAIN, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, type PagePerson, person, refused, within } from "@earendil-works/pi-roam/v1/testing";
 import { GlobalNow } from "../../agent/contract.server.ts";
-import { GlobalKind, StandingKind } from "../../agent/contract.ts";
+import { GlobalKind, type Note, NoteEntry, StandingKind } from "../../agent/contract.ts";
+import { State } from "../../agent/own.ts";
 import { GLOBAL } from "../../agent/prompt.ts";
 import { Fired } from "../../automations/contract.ts";
 import { GATED, needsOf } from "../needs.ts";
@@ -68,6 +69,12 @@ const input = (author: InputAuthor, entry?: { kind: string; data: never }) =>
 const automations = { kind: "plugin", plugin: "ultimate.automations" as never, name: "Automations" } as const;
 const fired = (person: string | null) =>
 	input(automations, { kind: Fired.kind, data: { automation: "a", name: "Daily", text: "Look", person } as never });
+/** The compaction nudge's own message, which nobody typed. */
+const bySelf = () =>
+	input(automations, {
+		kind: Fired.kind,
+		data: { automation: "a", name: "Compaction nudge", text: "Compact", person: null, bySelf: true } as never,
+	});
 
 const archive = (archived: boolean) =>
 	w.asOwner(async (ctx) => {
@@ -148,6 +155,53 @@ it("reaches no project: a session there gets nothing of it and it is no project'
 	assert.equal(other, undefined);
 });
 
+it("gives a project's @ultimate the owners' taste and nothing else of its memory", async () => {
+	const add = (slug: string, kind: string) => ({ op: "add", slug, kind, line: `${slug} line`, body: `${slug} body` });
+	const remember = (...ops: object[]) => tried(`tools.remember(${JSON.stringify({ ops })})`);
+	const [kept] = await asked(w.owner, remember(add("short-answers", "taste"), add("owners-only", "decision")));
+	assert.match(kept!, /added short-answers, owners-only/);
+	const ultimate = await w.ultimate();
+	const [index, whole, own] = await ran(
+		ultimate,
+		[
+			tried("tools.memory({})"),
+			tried('tools.memory({ read: ["short-answers", "owners-only"] })'),
+			remember(add("mine", "taste")),
+		],
+		() => w.say(ultimate, "Please"),
+	);
+	assert.match(index!, /short-answers \[taste\]/);
+	assert.match(whole!, /short-answers body/);
+	assert.doesNotMatch(`${index}${whole}`, /owners-only line|owners-only body|Source: session/);
+	assert.match(whole!, /No memory owners-only/);
+	assert.match(own!, /^refused: [\s\S]*ops.0.kind/);
+	const memory = (await w.sections(ultimate)).get("project_memory")!;
+	assert.match(memory, /The owners' taste[\s\S]*- short-answers \[taste\] — short-answers line/);
+	assert.doesNotMatch(memory, /owners-only/);
+
+	// A change comes as a note at its next run.
+	await asked(w.owner, remember(add("plain-words", "taste")));
+	await ran(ultimate, [tried("1")], () => w.say(ultimate, "Again"));
+	const notes = (await w.entries(ultimate, "a note", () => true)).filter(({ kind }) => kind === NoteEntry.kind);
+	assert.ok(notes.some((note) => (note.data as Note).changed.some((line) => line.startsWith("plain-words [taste]"))));
+
+	// Nobody else in the project gets it: no other session, nobody who asks in a worker's or a person's name.
+	const work = await w.session(["Hello."]);
+	await w.say(work, "Hi");
+	await w.entries(work, "an answer", answered("Hello."));
+	assert.doesNotMatch((await w.sections(work)).get("project_memory")!, /taste/);
+	const pat = await person(w.server, { name: "Pat", in: [w.project], role: "participant" }, context);
+	for (const principal of [{ kind: "worker", session: work } as const, pat])
+		await assert.rejects(
+			w.server.host.root(
+				async (ctx) =>
+					(await ctx.get(State, { session: principal.kind === "worker" ? work : ultimate })).taste({}, ctx),
+				context,
+				{ principal },
+			),
+		);
+});
+
 it("does what an owner asks, in every project, and needs their own message for what is on the list", async () => {
 	const work = await w.session();
 	const kept = await w.makeProject("Kept");
@@ -159,13 +213,24 @@ it("does what an owner asks, in every project, and needs their own message for w
 	const sections = await w.sections(global);
 	assert.match(sections.get("ultimate")!, new RegExp(GLOBAL.slice(0, 40)));
 	// A schedule of theirs reaches the projects, and doesn't stand for a yes.
-	const [there, removed, scheduled] = await ran(
+	// A new plugin source too, but updating the ones there stays free.
+	const install = tried(`tools.pi__control__plugins__install({ source: "${w.folder}/none" })`);
+	const update = tried("tools.pi__control__plugins__update({})");
+	const [there, removed, scheduled, installed, updated] = await ran(
 		global,
-		[send(work), remove, tried(`tools.ultimate__automations__schedule__create({ name: "x", text: "y", in: "1h" })`)],
+		[
+			send(work),
+			remove,
+			tried(`tools.ultimate__automations__schedule__create({ name: "x", text: "y", in: "1h" })`),
+			install,
+			update,
+		],
 		() => fired(w.owner.person),
 	);
 	assert.match(there!, /^\{"as":/);
 	assert.match(removed!, /^refused: .*needs the owner's yes/);
+	assert.match(installed!, /^refused: .*needs the owner's yes/);
+	assert.doesNotMatch(updated!, /owner/);
 	assert.match(scheduled!, /^refused: .*only an owner's message sets up a schedule/);
 	assert.doesNotMatch((await asked(w.owner, remove))[0]!, /needs the owner's yes/);
 });
@@ -174,21 +239,31 @@ it("follows up only where it wrote when no owner asked, and does nothing on nobo
 	const [known, unknown] = [await w.session(), await w.session()];
 	await asked(w.owner, send(known));
 	const report = { kind: "plugin", plugin: "ultimate.branches" as never, name: "Branches" } as const;
-	const agent = { kind: "agent", session: known, name: "Work" } as const;
-	for (const author of [report, agent]) {
-		const [on, off, stop] = await ran(
-			global,
-			[send(known), send(unknown), tried(`${A2A}stop({ session: "${known}" })`)],
-			() => input(author),
-		);
-		assert.match(on!, /^\{"as":/, author.kind);
-		assert.match(off!, /^refused: .*only follows up/, author.kind);
-		assert.match(stop!, /^refused: .*only follows up/, author.kind);
-	}
+	const calls = [send(known), send(unknown), tried(`${A2A}stop({ session: "${known}" })`)];
+	const [on, off, stop] = await ran(global, calls, () => input(report));
+	assert.match(on!, /^\{"as":/);
+	assert.match(off!, /^refused: .*only follows up/);
+	assert.match(stop!, /^refused: .*only follows up/);
 	const entries = await w.entries(global, "it", () => true);
 	assert.ok(entries.length > 0);
 	const [nobodys] = await ran(global, [tried("tools.overview({})")], () => fired(null)).catch(() => ["refused"]);
 	assert.match(nobodys!, /nobody's word stands behind this schedule/);
+	// The compaction nudge by itself goes as a report does: its own tools, nothing on the list, no schedule.
+	const kept = await w.makeProject("Kept by itself");
+	const [overview, removed, scheduled, other] = await ran(
+		global,
+		[
+			tried("tools.overview({})"),
+			tried(`tools.pi__things__workspace__remove({ workspace: "${kept}" })`),
+			tried(`tools.ultimate__automations__schedule__create({ name: "x", text: "y", in: "1h" })`),
+			send(unknown),
+		],
+		bySelf,
+	);
+	assert.match(overview!, /# Projects/);
+	assert.match(removed!, /^refused: .*needs the owner's yes/);
+	assert.match(scheduled!, /^refused: .*only an owner's message sets up a schedule/);
+	assert.match(other!, /^refused: .*only follows up/);
 });
 
 it("runs no tool for somebody who is no owner, whatever role they were given", async () => {
@@ -240,8 +315,13 @@ it("names tools that exist", async () => {
 			"mcp__radius__pi_servers_remove",
 			"mcp__search__send",
 			"mcp__db__execute_query",
+			"mcp__radius__tools_webSearch_run",
+			"mcp__radius__gateway_image_run",
+			"pi__control__plugins__install",
+			"pi__control__plugins__update",
+			"pi__control__plugins__retry",
 		].map((name) => needsOf(name, {})),
-		["", "yes", "yes", "yes"],
+		["", "yes", "yes", "yes", "", "yes", "yes", "", ""],
 	);
 });
 

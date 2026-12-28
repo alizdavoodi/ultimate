@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
 	allow,
+	type Ctx,
 	callerKeyOf,
 	constant,
 	defineFacet,
@@ -9,12 +10,15 @@ import {
 	forbidden,
 	invalid,
 	PI_WORKSPACE,
+	type PiRoamPrincipal,
 	type RolePlaceRow,
 	RolePlaces,
+	type SessionId,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import {
 	People,
+	RequestOutcomeOf,
 	ServerRuntime,
 	SessionAccess,
 	serveRequestTypes,
@@ -23,14 +27,16 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { isStanding, NowParts } from "../agent/contract.server.ts";
+import { GlobalNow, isStanding, NowParts } from "../agent/contract.server.ts";
+import { AnswerEntry, ASK } from "../ask/contract.ts";
+import { type Asking, askersOf } from "../shared/asked.ts";
 import { actsOf, unread } from "./acts.ts";
 import { NUDGE_NAME, NUDGE_TEXT } from "./by-self.ts";
 import { Automations } from "./contract.server.ts";
-import { AUTOMATIONS_MAX, type Automation, type By, Nudge, ScheduleKind, type Shown } from "./contract.ts";
+import { AUTOMATIONS_MAX, type Automation, type By, Fired, Nudge, ScheduleKind, type Shown, toV4 } from "./contract.ts";
 import { listFor, nameOf } from "./lists.ts";
 import { messages } from "./messages.ts";
-import { ListOf } from "./own.ts";
+import { AskedBy, ListOf } from "./own.ts";
 import { automationsPlugin } from "./plugin.ts";
 import { ReportRequest } from "./report.ts";
 import { isBy, mayWrite, type Party } from "./rights.ts";
@@ -45,6 +51,12 @@ type Roles = ReadonlyMap<WorkspaceId, RolePlaceRow>;
 const EVERYWHERE = 200;
 
 const ALLOWED = allow({});
+/** How a call's askers are looked up. */
+const ASKING: Asking = {
+	unseen: "this call was not found in its conversation, so nobody can say whose wish it is; try it again",
+	refused: (why) => forbidden(`automations: ${why}`),
+};
+const KINDS = { answer: AnswerEntry.kind, ask: ASK, fired: Fired.kind };
 const REFUSED = deny("automations: only a session's own agents ask for its list");
 
 const NOT_HERE = deny("automations: the hint is for the people who may write to this session");
@@ -58,6 +70,18 @@ const PRESSED = {
 	compact: "Compact now.",
 	later: null,
 } as const;
+
+/** Whether `session` is a project's @ultimate or Ultimate above the projects, which both get the nudge. */
+async function isUltimate(session: SessionId, runtime: ServerRuntime, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+	if (await isStanding(session, runtime, root)) return true;
+	// Its plugin may be off: then there is none.
+	// biome-ignore lint/plugin/empty-fallback: its plugin may be off: then there is no Ultimate above the projects.
+	const global = await root.get(GlobalNow, {}, { readyTimeout: 2_000 }).catch(() => undefined);
+	return (await global?.read({}, root))?.session === session;
+}
+
+/** What a holder of an older version gives or gets, where nothing in it changed. */
+const same = <T>(value: T): T => value;
 
 /** `by` for a reader with `roles`: a session they have no role in stays unnamed. */
 function namedFor(by: By, roles: Roles): By {
@@ -91,6 +115,20 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(AutomationsStore, {})).forget({ session }, ctx);
 	});
 	host.serve(
+		AskedBy,
+		({ session }, _principal, _admitted, self) => {
+			const runtime = self.registry(ServerRuntime);
+			return {
+				askers: ({ conversation, task }, ctx) =>
+					runtime.value.host.root((root) => askersOf({ session, conversation }, task, ASKING, KINDS, root), ctx),
+			};
+		},
+		{
+			admit: ({ session }, principal) =>
+				constant(principal.kind === "worker" && principal.session === session ? ALLOWED : REFUSED),
+		},
+	);
+	host.serve(
 		ListOf,
 		({ session }, _principal, _admitted, self) => {
 			const runtime = self.registry(ServerRuntime);
@@ -103,12 +141,19 @@ export default defineFacet((host, self) => {
 						if (list !== null) await store.rehome({ session, list }, root);
 						return list;
 					}, ctx),
+				answerers: ({ request }, ctx) =>
+					runtime.value.host.root(async (root) => {
+						const { value } = (await root.get(RequestOutcomeOf, { request })).outcome;
+						if (value.kind !== "resolved")
+							throw forbidden("automations: nobody can say who answered this question");
+						return value.answers.map(({ person }) => person);
+					}, ctx),
 				nudge: (_args, ctx) =>
 					runtime.value.host.root(async (root) => {
 						const store = await root.get(AutomationsStore, {});
 						const key = `nudge:${session}`;
 						// Made once: from then on it is as people set it.
-						if (!(await isStanding(session, runtime.value, root)) || (await store.byKey({ key }, root)) !== null)
+						if ((await store.byKey({ key }, root)) !== null || !(await isUltimate(session, runtime.value, root)))
 							return null;
 						const list = (await listFor(session, true, root))!;
 						const sessionName = await nameOf(session, root);
@@ -167,6 +212,25 @@ export default defineFacet((host, self) => {
 		},
 	);
 	thingServer(host, ScheduleKind, {
+		accepts: {
+			4: {
+				state: { automations: (rows) => rows.map(toV4) },
+				methods: {
+					list: { args: same, result: (rows) => rows.map(toV4) },
+					create: { args: same, result: toV4 },
+					update: { args: same, result: toV4 },
+					pause: { args: same, result: toV4 },
+					resume: { args: same, result: toV4 },
+					run: { args: same, result: toV4 },
+					remove: { args: same, result: same },
+					runs: { args: same, result: same },
+					script: { args: same, result: same },
+					attempt: { args: same, result: same },
+				},
+			},
+			// Version 6 only added a tick.
+			5: {},
+		},
 		implement: ({ thing: list, caller, self }) => {
 			const store = self.get(AutomationsStore, {});
 			const runtime = self.registry(ServerRuntime);
@@ -216,44 +280,57 @@ export default defineFacet((host, self) => {
 			}));
 		},
 	});
-	host.serve(Automations, (_params, self) => {
-		const store = self.get(AutomationsStore, {});
-		const runtime = self.registry(ServerRuntime);
-		const keyOf = ({ plugin, key }: { plugin: string; key: string }) => `plugin:${plugin}:${key}`;
-		return {
-			ensure: ({ plugin, key, title, for: whom, ...made }, ctx) =>
-				runtime.value.host.root(async (root) => {
-					const kept = keyOf({ plugin, key });
-					const known = (await store.byKey({ key: kept }, root))?.automation;
-					// An unchanged one may be done, its last date passed.
-					if (known === undefined || !isDeepStrictEqual(known.schedule, made.schedule))
-						checkSchedule(made.schedule);
-					const list = (await listFor(made.session, true, root))!;
-					const sessionName = await nameOf(made.session, root);
-					const by = { kind: "plugin", name: title, for: whom ?? null } as const;
-					const automation = await store.ensure({ ...made, list, key: kept, sessionName, by }, root);
-					if (automation === null) throw invalid("args", "automations: this list is full: delete some first");
-					return automation;
-				}, ctx),
-			reaches: async ({ automation }, ctx) => {
-				const found = (await store.one({ automation }, ctx))?.automation;
-				if (found === undefined) return null;
-				const { session: writes, schedule } = found;
-				return { writes, waits: schedule.kind === "answer" ? schedule.session : null };
+	host.serve(
+		Automations,
+		(_params, self) => {
+			const store = self.get(AutomationsStore, {});
+			const runtime = self.registry(ServerRuntime);
+			const keyOf = ({ plugin, key }: { plugin: string; key: string }) => `plugin:${plugin}:${key}`;
+			return {
+				ensure: ({ plugin, key, title, for: whom, ...made }, ctx) =>
+					runtime.value.host.root(async (root) => {
+						const kept = keyOf({ plugin, key });
+						const known = (await store.byKey({ key: kept }, root))?.automation;
+						// An unchanged one may be done, its last date passed.
+						if (known === undefined || !isDeepStrictEqual(known.schedule, made.schedule))
+							checkSchedule(made.schedule);
+						const list = (await listFor(made.session, true, root))!;
+						const sessionName = await nameOf(made.session, root);
+						const by = { kind: "plugin", name: title, for: whom ?? null } as const;
+						const automation = await store.ensure({ ...made, list, key: kept, sessionName, by }, root);
+						if (automation === null) throw invalid("args", "automations: this list is full: delete some first");
+						return automation;
+					}, ctx),
+				reaches: async ({ automation }, ctx) => {
+					const found = (await store.one({ automation }, ctx))?.automation;
+					if (found === undefined) return null;
+					const { session: writes, schedule } = found;
+					return { writes, waits: schedule.kind === "answer" ? schedule.session : null };
+				},
+				read: async (kept, ctx) => (await store.byKey({ key: keyOf(kept) }, ctx))?.automation ?? null,
+				pause: async (kept, ctx) => {
+					const found = await store.byKey({ key: keyOf(kept) }, ctx);
+					if (found !== null) await store.pause({ automation: found.automation.automation }, ctx);
+					return null;
+				},
+				remove: async (kept, ctx) => {
+					const found = await store.byKey({ key: keyOf(kept) }, ctx);
+					if (found !== null) await store.remove({ automation: found.automation.automation }, ctx);
+					return null;
+				},
+			};
+		},
+		{
+			accepts: {
+				4: {
+					methods: {
+						ensure: { args: same, result: toV4 },
+						read: { args: same, result: (found) => found && toV4(found) },
+					},
+				},
 			},
-			read: async (kept, ctx) => (await store.byKey({ key: keyOf(kept) }, ctx))?.automation ?? null,
-			pause: async (kept, ctx) => {
-				const found = await store.byKey({ key: keyOf(kept) }, ctx);
-				if (found !== null) await store.pause({ automation: found.automation.automation }, ctx);
-				return null;
-			},
-			remove: async (kept, ctx) => {
-				const found = await store.byKey({ key: keyOf(kept) }, ctx);
-				if (found !== null) await store.remove({ automation: found.automation.automation }, ctx);
-				return null;
-			},
-		};
-	});
+		},
+	);
 });
 
 /** Refuses a schedule that can't be, in words. */

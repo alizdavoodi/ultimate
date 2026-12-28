@@ -8,7 +8,7 @@ costs nothing, several run side by side, and everything stays on this machine un
 ```sh
 scripts/lab up                      # about 25 s; prints the places: home (`/`), project, chat, ultimate
 scripts/lab look busy               # pictures on desktop and phone, light and dark: read the "sheet" picture
-scripts/lab check                   # the main flows as a table, about 2.5 minutes; exit 1 when one fails
+scripts/lab check                   # the main flows as a table, about 5 minutes; exit 1 when one fails
 scripts/lab apply                   # after an edit in plugins/
 scripts/lab down                    # ends it and removes everything
 ```
@@ -77,7 +77,7 @@ machine take `url`, the lab's own address. One button signs the visitor in as th
 
 ### The scripted model
 
-The words in a message choose the answer: `WORK` reads and runs commands, `ASK` asks a question, `QUESTIONS` one of every kind in one card, `SLOW` streams for 10 s, `STEPS 60` thinks and runs a command in turn 60 times,
+The words in a message choose the answer: `WORK` reads and runs commands, `ASK` asks a question, `QUESTIONS` one of every kind in one card, `SLOW` streams for 10 s, `STEPS 60` thinks and runs a command in turn 60 times, `HELPERS` starts four subagents, `HANG` waits for an answer that never comes,
 `FAIL` and `CUT` break, `START ok <title>` has @ultimate start a branch that lands, `START fail <title>` one whose run fails. `SCRIPT <json>` plays your own steps:
 
 ```sh
@@ -86,7 +86,23 @@ scripts/lab prompt new 'SCRIPT [{"think":"Hm.","calls":[{"name":"bash","args":{"
 
 A step's `usage` is what the model reports, as OpenAI's API writes it (`{"prompt_tokens":147000,"completion_tokens":1000,"total_tokens":148000}`): for a nearly full context.
 
-It proves the plugin and the page, never how a real model behaves. A lab has no provider's sign-in, and must not get one.
+It proves the plugin and the page, never how a real model behaves: for that, a lab can get one real model (below).
+
+### A real model
+
+From time to time, when a change depends on how a real model behaves (a tool's description, a video it watches, a card's live text, thinking shown), try it with one before you
+submit, rather than on the Pi people work on afterwards. Not for every lab: it costs the account's limits, and the scripted model stays the default.
+
+```sh
+scripts/lab up --real                                                          # also OpenAI's models, through the Codex CLI's ChatGPT sign-in
+scripts/lab run roam-e2e --model 'OpenAI Codex/gpt-6.2-sol' --prompt '...'     # the cheap one; the up's "real" names it
+```
+
+- The lab's `openai-codex` provider runs `lab-parts/codex-token.mjs` for each request, which reads the token from `~/.codex/auth.json` (`$CODEX_HOME`), so it lies nowhere in the lab and is never printed.
+  It only reads the file and never refreshes: a refresh would use up the Codex CLI's own sign-in. An expired token is refused at `lab up` with its fix; a lab that runs on past it fails its requests.
+- In the page the model is chosen in a session's model picker; @ultimate and the project stay on the scripted one.
+- A preview of such a lab lends the visitor that sign-in too. It gives nothing new: the visitor already has all your user can do, the file included ("Who gets in", above).
+- No Claude or Google sign-in in a lab, and never a copy of a sign-in in it.
 
 **Landing waits for the owner's yes** while somebody who is no owner has a role in the Pi. `lab guests off`
 takes the guests' roles away, so that branches started from then on land by themselves; `lab guests on` gives them back.
@@ -133,7 +149,8 @@ Break what the flow protects once, and see it go red, before you commit it.
 
 `lab up` starts one systemd user service per lab (`ultimate-lab-<id>`, its folder `/tmp/ultimate-lab-<id>` is the Pi's HOME
 too). `lab-parts/keeper.mjs` is its main process: it serves the scripted model, opens the preview's address, ends the lab in time and runs the server from
-`~/Projects/pi` (or `ROAM_SOURCE`). However the service ends, systemd runs `cleanup.sh`, which removes the container, the
+`ROAM_SOURCE`, else `~/Projects/pi-ultimate` where it exists, else `~/Projects/pi`. A lab only reads that folder: it refuses one without `node_modules` and never installs or builds there,
+and it keeps the folder the link pointed to at `lab up`, so a switch to a newer version doesn't move a lab that runs. However the service ends, systemd runs `cleanup.sh`, which removes the container, the
 folder on the remote machine and the lab's folder. The container's supervisor and network run in a systemd scope of their own
 (`ultimate-lab-<id>-machine-<pid>`), so a restart of the service that ran `lab machine` leaves them alone; the scope ends with the
 container. Sign-ins are 0600 files in that folder and are never printed.
@@ -141,37 +158,42 @@ container. Sign-ins are 0600 files in that folder and are never printed.
 ## The other scripts
 
 - `check.sh`: which plugin may use which, types and lint of all of `plugins/` (it installs their packages if they are missing or old), then the core tests of the plugins a change touches and of those
-  that use them. The lander runs it. `core-tests.mjs` picks the tests by what differs from `roam`: none for docs, all for `plugins/shared`, `package.json` or anything it can't work
-  out. `check.sh --all` runs all of them.
+  that use them. The lander runs it. `core-tests.mjs` picks the tests by what differs from `roam`: none for docs and for plugins without core tests, for a file of `plugins/shared` those of the plugins
+  that reach it, all for `package.json`, the tests' own parts or anything it can't work out. A change that picks none is checked in seconds. `check.sh --all` runs all of them.
 - `run-tests.sh`: runs those tests for `check.sh`, and is what `npm test` in `plugins/` runs too (all of them, or `PLUGINS=<glob of folders>`). Only one test run goes on at a time on a machine, whoever starts it;
   another one waits and says so. With that wait it can take longer than the 10 minutes an agent's command has: agents run both scripts with `ultimate__crew__tools__test`, or with a `timeout` of 1800.
   It runs as many test files at once as the memory it may use allows, one per GB less one, and says how many.
   A run that still goes on after 12 minutes (`TEST_MINUTES`; waiting doesn't count) hangs: `time-limit.mjs` ends it with all it started and names the test files that were still running.
 - **A single test file** needs no lock. In `plugins/`: `node --import @earendil-works/pi-roam/v1/testing/register --import ./test/facet-cache.ts --test --test-timeout=120000
-  crew/test/<file>.test.ts`. Those that open a page also want `PI_ROAM_BROWSER_TESTS=1` and `CHROMIUM_BIN=/usr/bin/chromium`.
+  crew/test/<file>.test.ts`.
 
-These work with a Pi that runs from a checkout, and take their client from there, so that both are of one version. `scripts/lab run <script> …` takes your lab's. For another one name `ROAM_PI` (its name), `ROAM_ORIGIN` (its address) and `ROAM_SOURCE` (the checkout, `~/Projects/pi`
-without it). Where no Pi is named they stop and say so:
+These work with a Pi that runs from a checkout, and take their client from there, so that both are of one version. `scripts/lab run <script> …` takes your lab's. For another one name `ROAM_PI` (its name), `ROAM_ORIGIN` (its address) and `ROAM_SOURCE` (the checkout; without it as for a lab, below). Where no Pi is named they stop and say so:
 
 - `roam-e2e`: sends an agent a prompt and prints what it called and answered (below).
 - `ultimate-project --name <name> --folder <repository> [--target main] [--check <command>]… [--minutes 30] [--setup <command>]… [--push <remote>] [--model <provider>/<model>]`: makes a project
   with its repository and @ultimate, as the owner. `--status <project name>` prints its session, memory, branches and queue as JSON.
-- `public-address <host[:port]>`: adds a host name to the Pi's Public address.
 - `owner.mjs`, `session.mjs`, `project.mjs`, `contracts.mjs`, `named-pi.mjs`, `scratch.mjs`: parts these scripts and the lab share.
 
 ## install, release: how people get Ultimate
 
 `install/ultimate` is the one command, `install/ultimate.mjs` what it does once it is on the machine, [install/README.md](install/README.md) how to use it.
-`install/patches.mjs` makes the patched copy of Pi Roam and goes back; its test runs with every `check.sh`.
+`install/patches.mjs` makes the patched copy of Pi Roam and goes back. Their tests, and `update.mjs`'s, run with every `check.sh`.
 
 `patches` makes the set of finished files for the Pi Roam that pi.dev brings today, from the folder of its version in `upstream/`, into `dist/patches/<build>` (about 2 minutes). Run it before a release: `release` takes along the sets there and
 those of the release before, as far as they are of the patches a folder in `upstream/` has now, and says if today's Pi Roam has none. So a set for an older version stays in the release as long as that version's folder stays as it is.
 
 `release` makes the commit they come from: the plugins without their tests, with their npm packages beside them, and the licence. It refuses where a name, a home folder or a session's id is left (`traces.sh`). The commit goes on the branch
 `roam-release`, which shares nothing with `roam`; only `--push` changes that branch, and a release is the owner's decision. What landed reaches an installed Pi only with the next release and the next run of the command there.
+Each release has a number, counted on from the release before, in its title and its `release.json` ([install/README.md](install/README.md)); there are no git tags for it.
 
-To try both without GitHub: `scripts/release --push file:///tmp/release.git` (a bare repository), then
-`ULTIMATE_FROM=file:///tmp/release.git scripts/install/ultimate` with a `HOME` of its own.
+`npm-package <release commit>`, which `release` runs, makes npm's package `ultimate` of the same tree into `dist/npm/ultimate-<version>.tgz` and prints what `npm publish` would send; it never publishes.
+The package is the command (`npx ultimate`) and the plugins as a source of Pi Roam from npm (`npm:ultimate`), without the patches and the rest of the command, which it fetches as the curl line does.
+Its version is the release's `YYYY.M.N` as `2.YYYYMM.N`: semver's major 2, after the Ultimate app's `ultimate@1`, which stays installable as that. Its README, with the last releases' titles as What's new, is
+`npm-package.md`; there is no CHANGELOG.md, as Pi Roam reads one per plugin, by the plugin's own version, which a release doesn't change.
+
+To try them without GitHub and npm: `scripts/release --push file:///tmp/release.git` (a bare repository), then `ULTIMATE_FROM=file:///tmp/release.git scripts/install/ultimate`, or
+`npx --package dist/npm/ultimate-<version>.tgz ultimate` with the same `ULTIMATE_FROM`, with a `HOME` of its own. Where Pi Roam is missing there, the command installs it: `PI_INSTALLER_DL_BASE` points pi.dev's installer
+at a folder with a copy of its channel (`<base>/pi-roam/stable/manifest.json` and `files/`), `ULTIMATE_PI_INSTALLER` at a copy of the installer.
 
 ## roam-e2e
 

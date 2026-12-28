@@ -21,6 +21,7 @@ export type Screen = {
 	hasSelection(): boolean;
 	attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void;
 	onData(listener: (keys: string) => void): Disposable;
+	onResize(listener: () => void): Disposable;
 	dispose(): void;
 };
 type Loaded = {
@@ -82,6 +83,7 @@ export async function openScreen(host: HTMLElement, signal: AbortSignal): Promis
 	const { Terminal, FitAddon } = loaded;
 	const { fontFamily, fontSize } = getComputedStyle(host);
 	// Measured in the fallback's width, every column would be off.
+	// biome-ignore lint/plugin/silent-catch: a font that doesn't load leaves the fallback's width, which is all it costs.
 	await document.fonts.load(`${fontSize} ${fontFamily}`).catch(() => {});
 	signal.throwIfAborted();
 	const screen = new Terminal({

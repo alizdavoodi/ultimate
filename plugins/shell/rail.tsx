@@ -15,6 +15,7 @@ import {
 import type { CodingRailSection, RailModel, RailRow } from "@earendil-works/pi-roam/v1/web/coding";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSetUpMade } from "../setup/contract.web.ts";
+import { useLeastDetailFirst } from "./detail.ts";
 import { even } from "./even.tsx";
 import { startSession } from "./groups.tsx";
 import { useHomeLink } from "./home-link.ts";
@@ -47,7 +48,7 @@ import {
 	useUnreads,
 } from "./states.ts";
 import { Still, useBusyHands } from "./still.ts";
-import { Total } from "./tabs-now.ts";
+import { InInboxNow, Total } from "./tabs-now.ts";
 import { GlobalRow, ProjectBlock } from "./tree.tsx";
 
 /** Pi Roam's section with every place. Were it renamed, it still draws, with our projects a second time. */
@@ -57,12 +58,13 @@ export function UltimateRail({ model }: { readonly model: RailModel }) {
 	const { t } = useMessages(messages);
 	const text = useMessageText();
 	const nav = useRef<HTMLElement>(null);
+	useLeastDetailFirst(model);
 	const { ours, activity, loading } = useOurs(model);
 	const { ids: order, here, foldOf, turn } = useOrder(activity, nav);
 	const global = useGlobal(model);
-	const { needs: you, alone, all } = useInbox();
+	const { needs: you, notes, alone, all } = useInbox();
 	const asking = useMemo<Asking>(() => ({ you, all: new Set(you.keys()) }), [you]);
-	const unreads = useUnreads(you);
+	const unreads = useUnreads(you, notes);
 	const inRows = forYouIn(
 		unreads,
 		unreads.keys(),
@@ -79,7 +81,10 @@ export function UltimateRail({ model }: { readonly model: RailModel }) {
 		() => new Set([...ours.map(({ row }) => row.workspace), ...(global === undefined ? [] : [global.row.workspace])]),
 		[ours, global],
 	);
-	const rest = useMemo(() => without(marked, drawn, global?.memory), [marked, drawn, global]);
+	const rest = useMemo(
+		() => without(marked, drawn, global?.pi, [global?.memory, global?.automations]),
+		[marked, drawn, global],
+	);
 	const still = useBusyHands(nav);
 	useHomeLink(nav);
 	const places = model.sections.find(({ part }) => part === PLACES);
@@ -153,7 +158,9 @@ export function UltimateRail({ model }: { readonly model: RailModel }) {
 											{search}
 										</Stack>
 									)}
-									{global === undefined ? null : <GlobalRow global={global} model={own} />}
+									{global === undefined ? null : (
+										<GlobalRow global={global} model={own} places={marked} Places={places?.component} />
+									)}
 									{model.sections.filter(({ slot }) => slot === "body").map(draw)}
 									{places === undefined ? blocks() : null}
 								</nav>
@@ -192,12 +199,17 @@ function useTotal({ waits, news }: ForYou): void {
 	}, [hasNews]);
 }
 
-/** Has Pi Roam's Inbox count what waits and mark what is only to read (inbox.css). It knows one number for both. */
+/** Has Pi Roam's Inbox and the way to it count what waits and mark what is only to read (inbox.css). It knows one number for both. */
 function useInboxMark({ waits, news }: ForYou): void {
+	const [, tell] = usePageSlot(InInboxNow);
 	useEffect(() => {
-		if (news === 0) return;
+		tell({ waits, news });
+		return () => tell(undefined);
+	}, [waits, news, tell]);
+	useEffect(() => {
+		if (waits + news === 0) return;
 		const root = document.documentElement;
-		root.setAttribute("data-ultimate-inbox", waits === 0 ? "news" : "both");
+		root.setAttribute("data-ultimate-inbox", waits === 0 ? "news" : news === 0 ? "waits" : "both");
 		root.style.setProperty("--ultimate-inbox", JSON.stringify(shortOf(waits)));
 		return () => {
 			root.removeAttribute("data-ultimate-inbox");
@@ -353,19 +365,29 @@ function owned(model: RailModel): RailModel {
 	};
 }
 
-/** `model` whose levels leave out the places and sessions in `drawn`, and the global memory, which its row's menu opens. */
-function without(model: RailModel, drawn: ReadonlySet<WorkspaceId>, memory: ThingId | undefined): RailModel {
+/**
+ * `model` whose levels leave out the places and sessions in `drawn`, the sessions at `loose`, which hang under the global
+ * Ultimate, and the global memory and automations, which its row's menu opens.
+ */
+function without(
+	model: RailModel,
+	drawn: ReadonlySet<WorkspaceId>,
+	loose: WorkspaceId | undefined,
+	opened: readonly (ThingId | undefined)[],
+): RailModel {
+	const left = opened.filter((thing) => thing !== undefined);
 	return {
 		...model,
 		things: (...asked) => {
 			const things = model.things(...asked);
-			if (memory === undefined || things.kind !== "ready") return things;
-			return { ...things, content: things.content.filter(({ thing }) => thing !== memory) };
+			if (left.length === 0 || things.kind !== "ready") return things;
+			return { ...things, content: things.content.filter(({ thing }) => !left.includes(thing)) };
 		},
 		level: (held) => {
 			const level = model.level(held);
 			const left = (row: RailRow) => !drawn.has(row.workspace);
-			return { ...level, places: level.places.filter(left), sessions: level.sessions.filter(left) };
+			const sessions = level.workspace === loose ? [] : level.sessions.filter(left);
+			return { ...level, places: level.places.filter(left), sessions };
 		},
 	};
 }

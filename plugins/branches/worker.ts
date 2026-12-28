@@ -33,13 +33,13 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ProjectSetup, RepositoryNow } from "../agent/contract.ts";
 import { AnswerEntry } from "../ask/contract.ts";
-import { unmarked } from "../shared/first-words.ts";
 import { leave } from "../shared/leave.ts";
 import {
 	BranchState,
 	Cleanup,
 	ConcludeArgs,
 	isCoordinator,
+	Preview,
 	RepositoryKind,
 	StartArgs,
 	SubmitArgs,
@@ -50,6 +50,7 @@ import {
 	WaitArgs,
 	Waits,
 } from "./contract.ts";
+import { titleFor } from "./labels.ts";
 import { asideText, isAside, NoteEntry, newsKindOf, newsOf } from "./news.ts";
 import { Chat, ChatArgs, LISTED, Listed, Notes, refused, repositoryOf, Told } from "./own.ts";
 import { branchesPlugin } from "./plugin.ts";
@@ -64,24 +65,19 @@ export default defineFacet((host, self) => {
 			"Branches: hand a change to a new session, normally in its own git worktree and branch; once it submits, the change is checked and landed, then its worktree is removed and its session archived.",
 		instructions:
 			"You hear by yourself when a branch you started landed, stopped, was concluded or could not start: never poll or wait for it. The new session knows only its prompt, so say everything it needs.",
-		tools: () => [...own(), ...others()],
+		tools: others,
 	});
 	thingHarness(self, RepositoryKind, (things) => {
 		const nearest = things.at(-1);
 		if (nearest === undefined) return {};
 		const { ref } = nearest;
 		const branch = withTicks(ref, "work")?.mine;
+		const coordinates = isCoordinator(branch?.value ?? null);
 		return {
-			...(isCoordinator(branch?.value ?? null) && {
-				// Under the same names, so that scripts call them as before.
-				kindTools: "withheld" as const,
-				tools: [...own().map((tool) => ({ ...tool, direct: true as const })), ...others(), settings()].map(
-					(tool) => ({
-						...tool,
-						name: agentTool(RepositoryKind.name, tool.name),
-					}),
-				),
-			}),
+			tools: [
+				...own().map((tool) => (coordinates ? { ...tool, direct: true as const } : tool)),
+				...(coordinates ? [settings(), { ...preview(), direct: true as const }] : []),
+			].map((tool) => ({ ...tool, name: agentTool(RepositoryKind.name, tool.name) })),
 			...(branch && { again: againWhen([branch], isCoordinator) }),
 			prompt: [
 				{
@@ -97,7 +93,10 @@ export default defineFacet((host, self) => {
 	});
 });
 
-/** What a coordinator calls directly; Pi Roam's `thingTools` takes only tools for scripts, so the part gives them. */
+/**
+ * What a coordinator calls directly. Pi Roam's `thingTools` takes only tools for scripts, so the part gives these to everyone:
+ * a name that `thingTools` has is refused to the part, even while its tools are withheld.
+ */
 const own = () => [submit(), conclude(), tell()];
 const others = () => [start(), wait(), list(), chat()];
 
@@ -140,7 +139,8 @@ async function mine(ctx: Ctx<PiRoamPrincipal>) {
 
 const TITLE =
 	`At most ${TITLE_LENGTH} characters, so that the sidebar shows it whole: what will be different, in plain words, ` +
-	"'Branch titles fit the sidebar'. The detail belongs in `prompt`, and at the end in the branch's `divergence`. Once it lands it is " +
+	`'Branch titles fit the sidebar'. One longer than ${TITLE_LIMIT} is cut to its whole words that fit ${TITLE_LENGTH}, and the answer's \`title\` says which was taken; it stays the branch's for good. ` +
+	"The detail belongs in `prompt`, and at the end in the branch's `divergence`. Once it lands it is " +
 	"the subject of its commit on the target, for good and maybe public: no names of people, private words, paths, ids or secrets.";
 
 function start() {
@@ -148,26 +148,24 @@ function start() {
 		name: "start",
 		description:
 			"Starts a branch: a new session does `prompt`, in its own worktree unless the project switched that off, and " +
-			"submits it for landing. One way; answers at once. You get a message when it landed, stopped or was concluded. Answers `{ branch, gitBranch }`.",
-		// The title without a limit: a schema's refusal would send the whole brief back, `execute`'s is two sentences.
+			"submits it for landing. One way; answers at once. You get a message when it landed, stopped or was concluded. Answers `{ branch, gitBranch, title }`: " +
+			`\`title\` is the one taken, cut where yours was longer than ${TITLE_LIMIT} characters.`,
+		// The title without a limit: a long one is cut, not refused, as a refusal would send the whole brief back.
 		parameters: obj({ ...StartArgs, title: described(str({ min: 1 }), TITLE) }),
-		structuredOutputSchema: obj({ branch: str(), gitBranch: str() }),
+		structuredOutputSchema: obj({ branch: str(), gitBranch: str(), title: str() }),
 		scope: "main",
 		// What a script's settled call keeps for its card (`start-card.tsx`): the arguments are cut there.
-		subject: ({ title }, outcome) => started(title, outcome?.structuredOutput),
+		subject: ({ title }, outcome) => started(titleFor(title), outcome?.structuredOutput),
 		execute: async (args, api, context) => {
-			const { length } = unmarked(args.title);
-			if (length > TITLE_LIMIT)
-				throw refused(
-					`nothing was started: the title has ${length} characters, and at most ${TITLE_LENGTH} fit the sidebar. Call again with a shorter one and the rest as it was; the detail belongs in \`prompt\`.`,
-				);
+			const title = titleFor(args.title);
 			const askedBy = await lastAsker(api, context);
 			const conversation = conversationKey(api.conversationId);
 			const { branch, gitBranch } = await chord(
-				async (ctx) => (await mine(ctx)).start({ ...args, askedBy, conversation, call: String(api.taskId) }, ctx),
+				async (ctx) =>
+					(await mine(ctx)).start({ ...args, title, askedBy, conversation, call: String(api.taskId) }, ctx),
 				context,
 			);
-			return { ...answered({ branch, gitBranch }), details: { branch, title: args.title } };
+			return { ...answered({ branch, gitBranch, title }), details: { branch, title } };
 		},
 	});
 }
@@ -205,9 +203,9 @@ function submit() {
 		name: "submit",
 		description:
 			"For a branch's own session: queues its committed work for landing. `divergence` says how the result differs " +
-			'from the task ("None" if it doesn\'t). With the title it is the message of the merge commit on the target, for good ' +
-			"and maybe public: no names of people, private words, paths of a machine, ids or secrets. Answers `{ submission, commit, target, approval }` at once; " +
-			"`approval`: an owner is asked first, before any check runs. Submitted again meanwhile, the new commit is asked about instead.",
+			'from the task ("None" if it doesn\'t). With the title it is the message of the merge commit on the target. Answers `{ submission, commit, target, approval }` at once; ' +
+			"`approval`: an owner is asked first, before any check runs, which can take long. Submitted again meanwhile, the new commit is asked about instead. " +
+			"Once it landed, the worktree is removed and this session archived.",
 		parameters: obj(SubmitArgs),
 		structuredOutputSchema: Submitted,
 		scope: "main",
@@ -227,8 +225,8 @@ function conclude() {
 	return defineTool({
 		name: "conclude",
 		description:
-			"Ends a branch that won't land: your own, or with `branch` (an id from `list`) one you started, whose run is " +
-			"stopped. `note` says why, or what was done. Once its session is idle, its worktree and git branch are removed " +
+			"Ends a branch that won't land: your own, or with `branch` (an id from `list`) one you started, whose run it " +
+			"stops. `note` says why, or what was done. Once its session is idle, its worktree and git branch are removed " +
 			"and the session archived; uncommitted or unlanded work is kept. Answers `{ state, cleanup }`.",
 		parameters: obj(ConcludeArgs),
 		structuredOutputSchema: obj({ state: BranchState, cleanup: Cleanup }),
@@ -265,8 +263,8 @@ function tell() {
 		name: "tell",
 		description:
 			"For a branch's own session: leaves whoever started it a note, in the chat it was started from. It wakes nobody: it is " +
-			"read with the next request there, so nobody answers it. For news and for what is still to do after the landing. What " +
-			"they must decide or do before you go on goes in a message instead, which wakes them. Everyone who reads that chat " +
+			"read with the next request there, so nobody answers it, and a question never goes in one. For news and for what is still to do after the landing. What " +
+			"they must decide or do before you go on, or what a person has to hear soon, goes as a message to their session instead, which wakes it. Everyone who reads that chat " +
 			"reads the note. Answers `{ left: true }`.",
 		parameters: obj(TellArgs),
 		structuredOutputSchema: obj({ left: bool() }),
@@ -301,12 +299,32 @@ function list() {
 	});
 }
 
+function preview() {
+	return defineTool({
+		name: "preview",
+		description:
+			"For a branch's own session, where the project sets how its app starts: starts it from your worktree, anew if it runs, and answers `{ url, local, endsAt, note }` once it answers. " +
+			"`url` opens it for the owner alone, on any of their devices; `null` where this Pi can't forward, and `note` says why. `local` works only on this machine. " +
+			"It ends when the branch lands or is concluded, after 24 hours, or for newer ones beyond two in the project.",
+		parameters: obj({}),
+		structuredOutputSchema: Preview,
+		scope: "main",
+		execute: async (_args, api, context) =>
+			answered(
+				await chord(
+					async (ctx) => (await mine(ctx)).preview({ conversation: conversationKey(api.conversationId) }, ctx),
+					context,
+				),
+			),
+	});
+}
+
 /** For coordinators alone: @ultimate has a tool of its own for them, which sets them too. */
 function settings() {
 	return defineTool({
 		name: "settings",
 		description:
-			"Reads how this project lands, its Repository settings: checks with their limits in minutes, setup commands, push, target and isolation. " +
+			"Reads how this project lands, its Repository settings: checks with their limits in minutes, setup commands, push, target, isolation, how its app starts (`preview`) and what runs after a landing (`after`). " +
 			"You can't change them: tell whoever started you what should be different, and why. Everyone who reads here reads what you write of it.",
 		parameters: obj({}),
 		structuredOutputSchema: RepositoryNow,

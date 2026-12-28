@@ -3,6 +3,7 @@ import { agentPlugin } from "./plugin.ts";
 export const messages = agentPlugin.messages({
 	en: {
 		kindTitle: "@ultimate",
+		kindGlobal: "Ultimate",
 		tickRead: "See @ultimate",
 		tickMemory: "Read the project memory",
 		tickEdit: "Forget memories",
@@ -17,7 +18,8 @@ export const messages = agentPlugin.messages({
 		globalMakeLine:
 			"Your expert on Ultimate and Pi Roam. It sees every project, helps you run this Pi and hands project work to each project's @ultimate. Its chat is Private, for owners only. It costs nothing until you write to it or set up a schedule.",
 		globalNoModel: "Global has no default model. Pick one in its message box before you write to it.",
-		globalMemoryLine: "Only its own chat starts from this, no project does. Only it writes here.",
+		globalMemoryLine:
+			"Its own chat starts from all of this. Every project's @ultimate starts from Taste too, so everyone in those projects can read that. Only Ultimate writes here.",
 		globalEmpty: "Nothing remembered yet. Tell it what to keep.",
 		ownerOnly: "Only an owner can make @ultimate.",
 		projectOnly: "@ultimate lives in a project.",
@@ -37,13 +39,16 @@ export const messages = agentPlugin.messages({
 		missingGlobalLine: "Your expert on this Pi, above all projects. Only owners see it.",
 		makeGlobal: "Make it",
 		isArchived: "@ultimate is archived",
+		isArchivedGlobal: "Ultimate is archived",
 		archivedLine: "Its conversation and memory are kept.",
 		restore: "Restore",
 		noSession: "@ultimate has no session",
+		noSessionGlobal: "Ultimate has no session",
 		noSessionLine: "It is being made, or was deleted. The memory is kept.",
 		noSessionOwner:
 			"It is being made, or was deleted. The memory is kept, and an owner of this Pi can start a new one.",
 		start: "Start @ultimate",
+		startGlobal: "Start Ultimate",
 		unseen: "You can't open its session",
 		memory: "Project memory",
 		back: "@ultimate goes on from the summary",
@@ -53,6 +58,7 @@ export const messages = agentPlugin.messages({
 		filter: "Filter",
 		clear: "Clear",
 		nothingFound: (words: string) => `No memory mentions “${words}”.`,
+		taste: "Taste",
 		decision: "Decisions",
 		fact: "Facts",
 		lesson: "Lessons",
@@ -68,6 +74,7 @@ export const messages = agentPlugin.messages({
 	},
 	de: {
 		kindTitle: "@ultimate",
+		kindGlobal: "Ultimate",
 		tickRead: "@ultimate sehen",
 		tickMemory: "Projektgedächtnis lesen",
 		tickEdit: "Erinnerungen löschen",
@@ -82,7 +89,8 @@ export const messages = agentPlugin.messages({
 		globalMakeLine:
 			"Dein Experte für Ultimate und Pi Roam. Es sieht jedes Projekt, hilft dir mit diesem Pi und gibt Projektarbeit an das @ultimate des Projekts. Sein Chat ist privat, nur für Eigentümer. Es kostet nichts, bis du ihm schreibst oder einen Zeitplan einrichtest.",
 		globalNoModel: "Global hat kein Standardmodell. Wähle eines im Nachrichtenfeld, bevor du schreibst.",
-		globalMemoryLine: "Nur sein eigener Chat beginnt damit, kein Projekt. Nur es selbst schreibt hier.",
+		globalMemoryLine:
+			"Sein eigener Chat beginnt mit allem hier. Das @ultimate jedes Projekts beginnt auch mit den Vorlieben, die kann also jeder in diesen Projekten lesen. Nur Ultimate schreibt hier.",
 		globalEmpty: "Noch nichts gemerkt. Sag ihm, was bleiben soll.",
 		ownerOnly: "Nur ein Eigentümer kann @ultimate anlegen.",
 		projectOnly: "@ultimate gehört in ein Projekt.",
@@ -104,13 +112,16 @@ export const messages = agentPlugin.messages({
 		missingGlobalLine: "Dein Experte für dieses Pi, über allen Projekten. Nur Eigentümer sehen es.",
 		makeGlobal: "Anlegen",
 		isArchived: "@ultimate ist archiviert",
+		isArchivedGlobal: "Ultimate ist archiviert",
 		archivedLine: "Gespräch und Gedächtnis sind noch da.",
 		restore: "Wiederherstellen",
 		noSession: "@ultimate hat keine Sitzung",
+		noSessionGlobal: "Ultimate hat keine Sitzung",
 		noSessionLine: "Sie wird gerade angelegt oder wurde gelöscht. Das Gedächtnis bleibt.",
 		noSessionOwner:
 			"Sie wird gerade angelegt oder wurde gelöscht. Das Gedächtnis bleibt, und ein Eigentümer dieses Pi kann eine neue starten.",
 		start: "@ultimate starten",
+		startGlobal: "Ultimate starten",
 		unseen: "Du kannst seine Sitzung nicht öffnen",
 		memory: "Projektgedächtnis",
 		back: "@ultimate macht mit der Zusammenfassung weiter",
@@ -120,6 +131,7 @@ export const messages = agentPlugin.messages({
 		filter: "Filtern",
 		clear: "Leeren",
 		nothingFound: (words: string) => `Keine Erinnerung erwähnt „${words}“.`,
+		taste: "Vorlieben",
 		decision: "Entscheidungen",
 		fact: "Fakten",
 		lesson: "Lehren",

@@ -22,7 +22,8 @@ import { ProjectSetup, SET_UP_PROJECT, StandingKind } from "../../agent/contract
 import { Fired } from "../../automations/contract.ts";
 import { RepositoryKind } from "../../branches/contract.ts";
 import { answered, appears, code, resultsOf, World } from "../../crew/test/world.ts";
-import { projectsIn, thingIn } from "../steps.ts";
+import { thingIn } from "../roots.ts";
+import { projectsIn } from "../steps.ts";
 import { SetupStore } from "../store.ts";
 
 const w = new World();
@@ -57,7 +58,8 @@ async function ran(calls: string[], start: () => Promise<unknown>): Promise<stri
 	await start();
 	return resultsOf(await w.entries(global, end, answered(end))).at(-1)!;
 }
-const setUp = (name: string) => callAnswer(SET_UP_PROJECT, { folder: at(name) });
+/** The tool is behind code mode: a script calls it. */
+const setUp = (name: string) => code(`return await tools.${SET_UP_PROJECT}(${JSON.stringify({ folder: at(name) })})`);
 const projects = () => w.asServer(projectsIn);
 const rowOf = (project: string) =>
 	w.asServer(async (ctx) => (await (await ctx.get(SetupStore, {})).all({}, ctx)).find(({ step }) => step === project));
@@ -94,11 +96,9 @@ it("does nothing for anybody's word but an owner's own", async () => {
 		"a branch's report": input({ kind: "plugin", plugin: "ultimate.branches" as never, name: "Branches" }),
 		"an owner's schedule": input(automations, { kind: Fired.kind, data }),
 	};
+	// The first is refused before the tool is asked: an Admin who is no owner may write in that session.
 	for (const [what, start] of Object.entries(starts))
-		assert.match(await ran([setUp("no")], start), /only an owner's own message here/, what);
-	// In a script too, where the call is another one.
-	const script = code(`return await tools.${SET_UP_PROJECT}(${JSON.stringify({ folder: at("no") })})`);
-	assert.match(await ran([script], starts["a branch's report"]!), /only an owner's own message here/);
+		assert.match(await ran([setUp("no")], start), /only an owner's own message here|no owner of this Pi/, what);
 	await w.asOwner(async (ctx) => {
 		const share = withTicks(await ctx.get(Workspace, { workspace: global }), "share")!;
 		await share.setRole({ party: { kind: "person", person: ada.person }, role: "admin" }, ctx);

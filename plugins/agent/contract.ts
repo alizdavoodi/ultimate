@@ -52,6 +52,21 @@ export const Memory = obj({
 });
 export type Memory = Static<typeof Memory>;
 
+/** The global @ultimate's kinds: also `taste`, what it keeps of the owners for every project's @ultimate. */
+export const GlobalMemoryKind = oneOf("decision", "fact", "lesson", "archive", "taste");
+export type GlobalMemoryKind = Static<typeof GlobalMemoryKind>;
+export const GlobalMemoryLine = obj({ slug: str(), kind: GlobalMemoryKind, line: str(), updated: EpochMs });
+export type GlobalMemoryLine = Static<typeof GlobalMemoryLine>;
+export const GlobalMemory = obj({
+	slug: str(),
+	kind: GlobalMemoryKind,
+	line: str(),
+	updated: EpochMs,
+	body: str(),
+	source: opt(MemorySource),
+});
+export type GlobalMemory = Static<typeof GlobalMemory>;
+
 /** One change of a `remember` batch, as `memory.ts` checks it. */
 export type MemoryOp =
 	| {
@@ -120,7 +135,7 @@ export const StandingKind = agentPlugin.thing("standing", {
  * every project without one. Every tick wants Admin, which below Global only its own session's agents have, and the
  * server gives owners and that session alone anything.
  */
-export const GlobalKind = agentPlugin.thing("global", {
+const GlobalKindV1 = agentPlugin.thing("global", {
 	version: 1,
 	make: { atLeast: admin, for: "people" },
 	override: true,
@@ -139,6 +154,13 @@ export const GlobalKind = agentPlugin.thing("global", {
 		},
 	},
 });
+
+/** Version 2: its memory has the kind `taste`, which every project's @ultimate reads. */
+export const GlobalKind = GlobalKindV1.evolve((e) =>
+	e
+		.state("index", union([arr(GlobalMemoryLine), nul()]))
+		.method("readMemories", obj({ slugs: arr(str(), { max: 150 }) }), arr(GlobalMemory)),
+);
 
 /** An @ultimate's thing, a project's or the global one. */
 export type StandingId = IdOf<typeof StandingKind>;
@@ -162,8 +184,8 @@ export const NoteEntry = agentPlugin.entry<Note>("note");
 export type BackData = { readonly compacted: boolean };
 export const BackEntry = agentPlugin.entry<BackData>("back");
 
-/** The global @ultimate's tool that calls `ProjectSetup`. */
-export const SET_UP_PROJECT = "set_up_project";
+/** The global @ultimate's tool, for scripts, that calls `ProjectSetup`. */
+export const SET_UP_PROJECT = agentTool(GlobalKind.name, "set_up_project");
 
 export const ProjectWanted = {
 	folder: str({ min: 1, max: 4_096 }),
@@ -172,8 +194,9 @@ export const ProjectWanted = {
 	name: str({ min: 1, max: 200 }),
 };
 
-/** The tool that reads and changes Repository settings: @ultimate's for its own project, the global one's for any. */
-export const REPOSITORY_SETTINGS = "repository_settings";
+/** The tools, for scripts, that read and change Repository settings: the global one's for any project, @ultimate's for its own. */
+export const REPOSITORY_SETTINGS = agentTool(GlobalKind.name, "repository_settings");
+export const OWN_REPOSITORY_SETTINGS = agentTool(StandingKind.name, "repository_settings");
 
 const Command = str({ min: 1, max: 4_000 });
 const Check = obj({ command: Command, minutes: opt(int()) });
@@ -190,6 +213,10 @@ export const RepositoryFields = {
 	push: str({ max: 200 }),
 	target: str({ min: 1, max: 200 }),
 	isolate: bool(),
+	/** How a branch's app starts, one command with `$PORT`; empty: no previews. */
+	preview: str({ max: 4_000 }),
+	/** Run in the project's folder once a landing moved the target; empty: none. */
+	after: str({ max: 4_000 }),
 };
 /** What to change of a project's, which only the global @ultimate names; nothing: it is only read. */
 export const RepositoryWanted = obj({
@@ -201,12 +228,14 @@ export const RepositoryWanted = obj({
 	push: opt(RepositoryFields.push),
 	target: opt(RepositoryFields.target),
 	isolate: opt(RepositoryFields.isolate),
+	preview: opt(RepositoryFields.preview),
+	after: opt(RepositoryFields.after),
 });
 export type RepositoryWanted = Static<typeof RepositoryWanted>;
 
 /** How a project lands, as an agent is told it: what looks like a secret is blanked. */
 const LANDING = { checks: arr(obj({ command: str(), minutes: int() })), setup: arr(str()), push: str() };
-export const RepositoryShown = obj({ ...LANDING, target: str(), isolate: bool() });
+export const RepositoryShown = obj({ ...LANDING, target: str(), isolate: bool(), preview: str(), after: str() });
 export type RepositoryShown = Static<typeof RepositoryShown>;
 
 /** What a folder says of it by itself, in an older Ultimate's settings and git's remotes. Nobody set it here. */
@@ -229,6 +258,8 @@ export const RepositoryNow = obj({
 		push: opt(LANDING.push),
 		target: opt(str()),
 		isolate: opt(bool()),
+		preview: opt(str()),
+		after: opt(str()),
 	}),
 	now: RepositoryShown,
 	/** What a change means for what lands and works there, in sentences. */
@@ -256,6 +287,9 @@ export type ModelShown = Static<typeof ModelShown>;
 
 /** @ultimate's tool, for scripts, that reads and changes the model a coordinator of its project is on. */
 export const COORDINATOR = agentTool(StandingKind.name, "coordinator");
+
+/** @ultimate's tool that writes to Ultimate above all projects. */
+export const REPORT = agentTool(StandingKind.name, "report");
 
 /** `branch`: its id, its session's or its title. Without anything of a model it is only read. */
 export const CoordinatorWanted = obj({ branch: str({ min: 1, max: 200 }), ...ModelWanted });
@@ -335,7 +369,7 @@ export type ProjectReady = Static<typeof ProjectReady>;
  * knows how serves it (`ultimate.setup`, which finds out who may); without that the tools fail.
  */
 export const ProjectSetup = agentPlugin.remote("project-setup", {
-	version: 4, // a coordinator's model, a project's other settings
+	version: 5, // previews and the command after a landing
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),

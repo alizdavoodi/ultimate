@@ -1,5 +1,5 @@
 // A branch that stopped: its session works no more and has nothing to land. Notices it and asks the owners about it. Its
-// starter hears once (`store.ts`), later if a person talks with it; an owner is asked in the Inbox, where a yes has it go on
+// starter hears once (`store-stops.ts`), later if a person talks with it; an owner is asked in the Inbox, where a yes has it go on
 // and a no leaves it.
 import {
 	arr,
@@ -30,6 +30,7 @@ import { AgentConversation, ROOT_MAIN, type RunState, type SessionSummary } from
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import { AnswerEntry } from "../ask/contract.ts";
 import { agentsOf } from "../shared/agents.ts";
+import { ignoring, unlessEnded } from "../shared/errors.ts";
 import { asksPeople } from "../shared/questions.ts";
 import { ThreadNote } from "../threads/contract.ts";
 import {
@@ -137,26 +138,37 @@ type WatchRows = {
 };
 
 type Resting = Map<BranchId, { readonly as: string; at: number }>;
+/** The main conversation of a stopped branch's session, as read when its facts were `as`. */
+type Mains = Map<BranchId, { readonly as: string; readonly at: number; readonly main: Main | undefined }>;
 
 /** Watches the sessions of the branches at work until `ctx` ends. */
 export async function watchStops(rows: WatchRows, host: Host, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 	/** Since when each session rests as it does. */
 	const resting: Resting = new Map();
+	const mains: Mains = new Map();
 	while (!ctx.abortSignal?.aborted) {
 		try {
 			// In a scope of its own: what a look holds is let go with it, not when the watch ends.
-			await host.root((as) => look(rows, resting, host, as), ctx);
+			await host.root((as) => look(rows, resting, mains, host, as), ctx);
 		} catch (error) {
 			if (ctx.abortSignal?.aborted) return;
 			reportError("branches: looking for branches that stopped; tried again", error, ctx);
 		}
-		await sleep(LOOK, ctx).catch(() => {});
+		await sleep(LOOK, ctx).catch(unlessEnded(ctx));
 	}
 }
 
-async function look(rows: WatchRows, resting: Resting, host: Host, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+async function look(
+	rows: WatchRows,
+	resting: Resting,
+	mains: Mains,
+	host: Host,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<void> {
 	const atWork = await rows.atWork(ctx);
-	for (const branch of resting.keys()) if (!atWork.some((row) => row.branch === branch)) resting.delete(branch);
+	const ids = new Set(atWork.map(({ branch }) => branch));
+	for (const branch of resting.keys()) if (!ids.has(branch)) resting.delete(branch);
+	for (const branch of mains.keys()) if (!ids.has(branch)) mains.delete(branch);
 	if (atWork.length === 0) return;
 	const things = await ctx.get(Things, {});
 	const awaited = atWork.flatMap(({ awaited }) => awaited ?? []);
@@ -174,7 +186,7 @@ async function look(rows: WatchRows, resting: Resting, host: Host, ctx: Ctx<PiRo
 		const summary = (seen?.summary ?? null) as SessionSummary | null;
 		if (seen === undefined || summary === null) continue;
 		try {
-			await lookAt(row, summary, seen.touchedAt, rows, resting, host, ctx);
+			await lookAt(row, summary, seen.touchedAt, rows, resting, mains, host, ctx);
 		} catch (error) {
 			// One that can't be read holds up no other.
 			if (ctx.abortSignal?.aborted) throw error;
@@ -189,6 +201,7 @@ async function lookAt(
 	touchedAt: EpochMs,
 	rows: WatchRows,
 	resting: Resting,
+	mains: Mains,
 	host: Host,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
@@ -203,7 +216,8 @@ async function lookAt(
 	const now = Date.now();
 	const failed = summary.run === "failed" && summary.reason !== "reset";
 	if (stop) {
-		const main = await mainOf(session, ctx);
+		const facts = `${summary.run}:${summary.answeredAt}:${touchedAt}`;
+		const main = await stoppedMain(branch, session, facts, mains, ctx);
 		if (main === undefined || main.run.kind === "busy") return;
 		// A worker that starts again reports the time of its newest entry alone: none, if that is a question's card.
 		if (main.lastActivityAt <= stop.active) {
@@ -332,6 +346,27 @@ function talkIn(newestFirst: readonly EntryRecord[]): Talk | undefined {
 	return undefined;
 }
 
+type Main = NonNullable<Awaited<ReturnType<typeof mainOf>>>;
+
+/**
+ * `mainOf` for a branch that stopped: read again only once its session's facts moved, or a while has gone by, as an entry of
+ * a run may come without them.
+ */
+async function stoppedMain(
+	branch: BranchId,
+	session: SessionId,
+	as: string,
+	mains: Mains,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<Main | undefined> {
+	const now = Date.now();
+	const kept = mains.get(branch);
+	if (kept?.as === as && now - kept.at < QUIET) return kept.main;
+	const main = await mainOf(session, ctx);
+	mains.set(branch, { as, at: now, main });
+	return main;
+}
+
 /** `session`'s main conversation as its worker reported it last. */
 async function mainOf(session: SessionId, ctx: Ctx<PiRoamPrincipal>) {
 	const agent = await agentsOf(session, ctx);
@@ -408,7 +443,8 @@ async function step(
 	}
 	const missing = owners.filter((owner) => !counts.some((one) => one.owner === owner));
 	if (missing.length > 0) {
-		const main = (await agentsOf(session, ctx).catch(() => undefined))?.main.value;
+		// A session that is gone has none; any other failure is tried again, not taken for that.
+		const main = (await agentsOf(session, ctx).catch(ignoring((error) => isChordError(error, "gone"))))?.main.value;
 		if (!main || !(await isLive(session, ctx))) {
 			await rows.settled(active, undefined, ctx);
 			return true;

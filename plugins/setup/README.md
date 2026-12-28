@@ -11,12 +11,14 @@ Each step fills what is empty, once, and leaves alone what somebody chose. Cut o
 | --- | --- | --- |
 | The Pi's address `/` opens **Ultimate's Home** | at once | any Start app but Pi Roam's own Home |
 | **The model of new sessions**, Ultimate's too until "Model families" sets one | once a provider offers one | a model somebody chose |
+| **Ultimate's and the coordinators' rows of [Model families](../crew/README.md#model-families)**, with the same model at medium | when it chose a plan's model for new sessions | a row somebody set |
 | **The model of [Ultimate's functions](../functions/README.md)**, a small one, through Radius or OpenAI Codex where connected | once new sessions have a model | a model somebody chose there, and that somebody chose none |
 | **Ultimate**, the session above all projects | once there is a model | one an owner made before |
 | **A project with @ultimate** gets its own skills alone, not those of the home folder | once it has @ultimate | a project whose Settings have skills of their own |
 | **A new project** an owner makes on the page gets its folder's name if it has none, its repository and @ultimate | once there is a model | every other project; Ultimate finishes one when an owner asks |
 
-- **The model:** with Claude Code its Claude Opus 5.6, or what Claude Code recommends if that login doesn't have it; Home says so then. With any other provider the one Pi Roam would take.
+- **The model:** of a plan the first page offers, its strongest for long work: Claude Opus 5.6 through Claude Code, GPT-6.3 Astra through OpenAI, Gemini 4 Carbon through the Google AI Ultra plan (chosen December 2026). Where the login doesn't list it,
+  what Claude Code recommends or the first the provider lists, and Home says so; Model families stay empty then. With any other provider the one Pi Roam would take.
 - **The repository** is made only where the project's folder is the top of a git repository on This device, with a branch checked out and a first commit. Branches land on that branch, **without
   checks** and without a push. @ultimate says so once and offers to find some.
 - **Ultimate can't be removed.** Archived, its session comes back; deleted, there is a new one with the same memory. An owner can switch the plugins off.
@@ -38,26 +40,36 @@ only to the provider its chat runs on. Settings, Functions chooses another model
 - **The same company, where a provider passes on models of several,** such as OpenRouter: only Claude goes with Claude, GPT with GPT and Gemini with Gemini, by the models' names. With any other model there is none, as nobody can tell for
   certain who answers it: open models, `gpt-oss` too, are run by many.
 - **None** where nothing fits. Home says so. It is looked for again when Pi Roam starts and when a provider or a project is added, so Radius or Codex connected later is taken then.
-- **Once:** a person's choice stays, "no model" too. The setup's own stays as well when Radius or Codex is connected later, or new sessions get another model. Only when its provider is removed, the setup chooses anew; a Radius that is signed out stays.
+- **Once:** a person's choice stays, "no model" too. The setup's own stays as well when Radius or Codex is connected later, or new sessions get another model. Only when its provider is removed, the setup chooses anew, or none where nothing fits; a Radius that is signed out stays.
 - **Whom it tells:** the first page says it before a provider is chosen, and Home names the model and its provider as long as the setup's choice stands, with the way to change it. Only owners see that.
 - **Claude Code** gets it too in the third case, although each call starts a `claude` process: it ends after about a second, and a session starts one at a time.
 - A provider's plan or bill counts these calls as any other.
 
 ## Home
 
-- **An owner of a Pi without a model** sees the choice of a provider. Where the `claude` command is found, one press uses it, or it says what is missing.
-  "Not now" hides that on this device. It needs [Claude Code's plugin](../claude-code/README.md).
-- **Then** Ultimate, the sessions, Pi Roam's tour, the projects, a new project, the model of new sessions, and that of the functions.
+- **An owner of a Pi without a model** sees "Choose how Ultimate thinks": what this machine has first, then Pi Roam's choice of a provider, then a few words on the functions' model.
+  - **Claude Code** always: logged in, one press makes its provider; logged out, `claude auth login`; not installed, the install line of its own docs; both with "Check again", which asks the command at once. It needs [Claude Code's plugin](../claude-code/README.md).
+  - **ChatGPT** where the `codex` command is logged in (`$CODEX_HOME/auth.json`, else `~/.codex/auth.json`, is there): one press opens OpenAI's "Sign in with ChatGPT" for Pi, and its end makes Pi Roam's OpenAI provider. The `codex` login itself
+    is never read or reused.
+  - **Google AI Ultra** where Antigravity is (its folder in the home folder, or the `antigravity` command): one press opens Google's sign-in for Pi's own client, Pi Roam's "Google AI Ultra plan". Pi Roam 1.12 has it; on 1.11 the row doesn't show.
+    Antigravity's own login can't be used: Google lets each app sign in only with its own client.
+  - The first that can be used is marked Recommended. Only whether those files are there is looked at, and only owners are told.
+- **What the plans allow:** [Providers and their terms](#providers-and-their-terms). The note under ChatGPT and Google says they sign in as Pi; Claude Code has a line of its own instead.
+- **A provider without a model**, as a compatible endpoint until somebody adds one, says so on Home, with the way to its Models, instead of Ultimate to start with.
+- **Then** Ultimate to start with, whose press opens the chat of the one above all projects, then the projects, a new project, the model of new sessions, that of the functions, and the way to this Pi's settings.
+  Where Ultimate is archived, a press opens its page, which brings it back; where it has no chat, a press starts one; where an owner removed one made by hand, a press makes it.
 - **Everybody else** sees the projects shared with them.
 
-Pi Roam's own Home stays under "Switch app".
+**It stands in for Pi Roam's own Home,** wherever that is opened: as Start app, from "Switch app", with the U below the sidebar, by an old link, at the end of the tour. "Switch app" lists "Home" and "Ultimate Home", as
+Pi Roam lets no plugin take another's app off that list; both open this one. **Pi Roam's own Home** is there too, as "Pi Roam Home". What it has besides is also in the Pi's Settings, the gear below the sidebar: the model providers and adding one ("New here"), Session defaults, Radius
+with opening this Pi from anywhere, and Backup. The sessions are in the sidebar, and the tour starts below a new session's message box.
 
-**An empty chat of @ultimate** says what it is for and offers things to press. A press only writes into the message box; nothing is sent by itself. No agent reads that greeting, and it goes with the
+**An empty chat of @ultimate** says what it is for and offers things to press. Ultimate's own, above the projects, says to just talk to it, and its first key, "Get me started", has it explain itself, ask where the person's code lives and how they like answers, and offer a first project. A press only writes into the message box; nothing is sent by itself. No agent reads that greeting, and it goes with the
 first message.
 
 ## A project an owner tells Ultimate to set up
 
-An owner names a folder, a repository's address or both in Ultimate's chat, and it calls `set_up_project`. That message is enough; nobody has to confirm. The answer says what was done and what is missing.
+An owner names a folder, a repository's address or both in Ultimate's chat, and it calls `ultimate__agent__global__set_up_project`. That message is enough; nobody has to confirm. The answer says what was done and what is missing.
 
 | The folder | What becomes of it |
 | --- | --- |
@@ -77,7 +89,7 @@ An owner names a folder, a repository's address or both in Ultimate's chat, and 
 
 ## A project's Repository settings, by its @ultimate
 
-A project's @ultimate reads and sets how its project lands with `repository_settings`: checks, setup commands, push, target and isolation, as the [Repository's Settings](../branches/README.md#set-up-a-repository) do. Nobody
+A project's @ultimate reads and sets how its project lands with `ultimate__agent__standing__repository_settings`: checks, setup commands, push, target, isolation, how its app starts for previews (`preview`) and what runs after a landing (`after`), as the [Repository's Settings](../branches/README.md#set-up-a-repository) do. Nobody
 has to ask for it. The page shows the new values at once, with who changed them. It can add or remove a single command, so that the rest of a list stays untouched.
 
 **The server holds:**
@@ -127,7 +139,7 @@ What it was told by somebody who has lost their role since still stands in its c
 ## A project's Repository settings, through Ultimate
 
 "Set the checks of shop to `npm test`, 20 minutes, and push to origin", said in Ultimate's chat, does what the [Repository's Settings](../branches/README.md#set-up-a-repository) do: checks, setup commands,
-push, target and isolation, with `repository_settings`. The answer has the old and the new values, and what the change means for what lands and works now. Without a change it reads them, with what the folder says beside them.
+push, target, isolation, `preview` and `after`, with `ultimate__agent__global__repository_settings`. The answer has the old and the new values, and what the change means for what lands and works now. Without a change it reads them, with what the folder says beside them.
 
 - **A list that somebody changed in the same moment** is not overwritten: the call is refused and made again.
 - **What isn't named stays.** A list, of checks or of setup commands, is replaced whole; `add` and `remove` change single commands of it, not both ways in one call. All of a call is set or nothing.
@@ -158,6 +170,12 @@ sessions people start there. The project's own skills stay. Ultimate above all p
 - **A link that shouldn't be committed,** as it holds a path of this machine: have git ignore it (`.git/info/exclude`), and make it in each worktree with a command under `setup` in the Repository's Settings,
   `mkdir -p .agents/skills && ln -sfn ~/.agents/skills/commit .agents/skills/commit`.
 - **On another machine** a link has to lead somewhere there.
+- **A skill of the project's own:** a folder with a `SKILL.md` (front matter `name` and `description`, then the text) in `.pi/skills/` or `.agents/skills/` of the repository, committed. Every agent of the project
+  gets it, branches too. @ultimate writes one like any change, through a branch.
+- **A specialist** is told only of the skills its file names (`skills:` in [its file](../specialists/README.md#the-file)), from those above. One for it alone is a project skill too, named only in its file.
+- **Ultimate above all projects** works in the home folder and gets the home folder's skills, `~/.config/pi/skills` and `~/.agents/skills`, as any session outside a project. Only who may write
+  there changes them; the Skills setting of the whole Pi, which an owner changes, switches them off.
+- **Which skills an agent has** shows in its context's details and in a branch's Handoff card ([context](../context/README.md)).
 
 ## Who may do what
 
@@ -175,6 +193,15 @@ sessions people start there. The project's own skills stay. Ultimate above all p
 - The sign-in page, the tour, and other languages than English and German are Pi Roam's.
 - If Pi Roam renames what the greeting is placed by, the greeting is missing and nothing else.
 
+## Providers and their terms
+
+The command that installs Ultimate names what it finds on the machine, in this order: Claude Code, a login of Codex, Antigravity; the first page offers the same ([Home](#home)). As the makers' pages said on 2026-12-27:
+a ChatGPT plan and a Google AI Ultra plan are used through Pi's own sign-in, for which [OpenAI](https://learn.chatgpt.com/docs/sign-in-with-chatgpt) and [Google](https://aistudio.google.com/docs/google-ai-plan-in-other-apps) list Pi (Google's until 9 January 2027).
+Antigravity's own sign-in may not be used by other programs ([its terms](https://antigravity.google/terms), point 6) and never is. **Claude Code is not covered the same way:** the command runs unchanged with the person's own sign-in
+([Anthropic](https://code.claude.com/docs/en/legal-and-compliance)), but Anthropic [asks other tools to use an API key](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account) and prohibits routing their traffic against a plan's limits,
+which is what the plugin does with Pi Roam's requests. The first page says so under Claude Code. More in [the installer's README](../../scripts/install/README.md#terms).
+
 ## When it is off
 
-Its Home is gone, and new projects are set up by hand. What it made stays, Ultimate with its rights and the projects' setting of skills too.
+Its Home is gone, Pi Roam's own is back in its place, and new projects are set up by hand. What it made stays, Ultimate with its rights and the projects' setting of skills too.
+The agents' tools that it answers fail: `set_up_project` and `repository_settings` of Ultimate, `repository_settings`, `coordinator` and `configure` of @ultimate, and a coordinator's `settings`.

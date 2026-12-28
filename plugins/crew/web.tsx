@@ -1,6 +1,7 @@
-// The page's side: the project's agents, the tools' switches in Settings, the test tool's card, and how a run ended.
+// The page's side: the project's agents, the tools' switches in Settings, the test tool's card, how a run ended, and the card a
+// side chat or a specialist's chat starts with.
 import { agentTool, defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CheckRow, CodeText, GroupIcon, thingPage, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CheckRow, CodeText, GroupIcon, pageHold, thingPage, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import {
 	type CardCall,
@@ -11,12 +12,14 @@ import {
 	toolCard,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import type { ComponentProps } from "react";
+import { duration } from "../shared/duration.ts";
 import { EventCard, EventCode } from "../shared/event-card.tsx";
 import { guarded, saying } from "../shared/guard.tsx";
 import { AgentsKind, AgentsView } from "./agents.ts";
 import { AgentsPage } from "./agents-view.tsx";
 import { crossingParts } from "./at-web.tsx";
 import { CREW_SWITCHES, CrewToolsKind, type TestEnd, TestResult } from "./contract.ts";
+import { EntryCards } from "./entry-card.tsx";
 import { FamiliesKind } from "./families.ts";
 import { FamiliesMake, FamiliesSettings } from "./families-view.tsx";
 import { messages } from "./messages.ts";
@@ -24,7 +27,6 @@ import { crewPlugin } from "./plugin.ts";
 import { useDrawn } from "./running-view.tsx";
 import { DRAFT, HandedOver } from "./side.ts";
 import { draftCard, HandedOverCard, HandOff, PlainHandedOver, SideStart } from "./side-view.tsx";
-import { duration } from "./words.ts";
 
 const FAMILY = ["family", "own"] as const;
 const broken = saying(messages.message("broken"));
@@ -74,6 +76,7 @@ export default defineFacet((host, self) => {
 		component: guarded("the key that hands off to @ultimate", HandOff),
 	});
 	toolCard(self, DRAFT, draftCard);
+	pageHold(self, guarded("the card a chat starts with", EntryCards));
 	entryRenderer(self, HandedOver, guarded("a handoff to @ultimate", HandedOverCard, PlainHandedOver));
 	entryRenderer(self, TestResult, guarded("a test run's end", TestEnded, broken));
 });
@@ -87,10 +90,10 @@ function describe({ args }: CardCall): Label {
 
 /** How a run ended: the verdict, the command, and the end of its output folded away. */
 function TestEnded({ entry }: EntryRendererProps<TestEnd>) {
-	const { t } = useMessages(messages);
+	const { t, locale } = useMessages(messages);
 	const { outcome, reason, command, ms, tail, log } = entry.data;
 	useDrawn(log);
-	const time = duration(ms);
+	const time = duration(ms, locale);
 	return (
 		<EventCard
 			data={{ "data-crew-test": outcome }}

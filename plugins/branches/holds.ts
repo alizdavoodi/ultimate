@@ -4,8 +4,9 @@ import { createHash, type Hash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { lstat, readdir, readFile, readlink, rename, rm } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
+import { ignoring, isMissing } from "../shared/errors.ts";
 import { commitOf, git, refOf, run, tipOf } from "../shared/git.ts";
-import { dropBranch, worktreesOf } from "./git.ts";
+import { dropBranch, heldBy, worktreesOf } from "./git.ts";
 
 /** What a branch's worktree and git branch hold. */
 export type Holds = {
@@ -36,6 +37,9 @@ export async function holdsOf(
 	const listed = await worktreesOf(repository);
 	const elsewhere = listed.find((tree) => tree.branch === refOf(branch) && tree.path !== path);
 	if (elsewhere !== undefined) return keep(`its git branch ${branch} is checked out in ${elsewhere.path}`);
+	// Being rebased there, it is no worktree's branch in that list.
+	const held = tip && (await heldBy(repository, branch));
+	if (held !== "" && held !== path) return keep(`its git branch ${branch} is being rebased in ${held}`);
 	const registered = listed.find((tree) => tree.path === path);
 	if (registered?.locked) return keep(`its worktree ${path} is locked (git worktree lock)`);
 	let head = registered?.head ?? "";
@@ -87,7 +91,7 @@ async function ownFolderOf(repository: string, path: string): Promise<string> {
 	const all = join(await git(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), "worktrees");
 	if (!existsSync(all)) return "";
 	for (const name of await readdir(all)) {
-		const pointer = await readFile(join(all, name, "gitdir"), "utf8").catch(() => "");
+		const pointer = (await readFile(join(all, name, "gitdir"), "utf8").catch(ignoring(isMissing))) ?? "";
 		if (pointer !== "" && resolve(all, name, pointer.trim()) === join(path, ".git")) return join(all, name);
 	}
 	return "";

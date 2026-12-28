@@ -1,41 +1,46 @@
 // What the setup does. It fills what is empty and never changes what somebody chose. It acts as this Pi's own owner, in a
 // project as the owner who made it, so Pi Roam's checks and those of our plugins hold for all of it.
 import {
-	type Ctx,
 	DefaultApp,
 	idOf,
 	type PersonId,
 	PI_WORKSPACE,
-	type PiRoamPrincipal,
 	reportError,
 	type ThingId,
-	ThingsList,
 	until,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { HomeApp as PiHome } from "@earendil-works/pi-roam/v1/home";
-import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import { makeThing, type ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { type SessionDefaults, type SessionDefaultsId, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
+import { builtInKindOf, type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { type SessionDefaults, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { GlobalSession, Ultimates } from "../agent/contract.server.ts";
 import { GlobalKind, type StandingId } from "../agent/contract.ts";
 import { ClaudeModels } from "../claude-code/contract.ts";
+import { FamiliesKind } from "../crew/contract.ts";
+import { settled } from "../shared/errors.ts";
 import { type Chosen, HomeApp } from "./contract.ts";
 import { leftBehind } from "./folder.ts";
 import { folderOf, setUpProject } from "./project.ts";
+import { as, defaultsIn, type Host, type Root, type ThingsKind, thingIn } from "./roots.ts";
 import { dropSkills, ownSkills } from "./skills.ts";
 import { setSmall } from "./small.ts";
 import { SetupStore, STEPS } from "./store.ts";
 
-/** The model a new session starts with where Claude Code lists it, and what it calls its own pick otherwise. */
-const WANTED = "claude-opus-5-6";
+/**
+ * The plans the first page offers, in its order, each with the model new sessions, Ultimate and the coordinators start
+ * with where it lists it (December 2026: each company's strongest for long work). Claude Code's own pick otherwise.
+ */
+const PLANS: readonly (readonly [kind: string | undefined, model: string])[] = [
+	[ClaudeModels.name, "claude-opus-5-6"],
+	[builtInKindOf("openai")?.name, "gpt-6.3-astra"],
+	[builtInKindOf("google-ai-ultra")?.name, "gemini-4-carbon"],
+];
 const RECOMMENDED = "default";
-
-export type Root = Ctx<PiRoamPrincipal>;
-export type Host = ServerRuntime["host"];
 
 export type Alone = <T>(fn: () => Promise<T>) => Promise<T>;
 
@@ -44,7 +49,7 @@ export function inTurn(): Alone {
 	let last: Promise<unknown> = Promise.resolve();
 	return (fn) => {
 		const run = last.then(fn);
-		last = run.catch(() => {});
+		last = settled(run);
 		return run;
 	};
 }
@@ -100,15 +105,6 @@ export async function setUp(host: Host, root: Root): Promise<void> {
 		const chosen = await setModel(pi, owner, before, host, root);
 		if (chosen !== null) await store.chose({ step: STEPS.model, chosen }, root);
 	}
-	try {
-		const small = await setSmall(pi, owner, host, root);
-		const isKnown = small === "none" && steps.find(({ step }) => step === STEPS.small)?.chosen === null;
-		if (small !== null && !isKnown)
-			await store.chose({ step: STEPS.small, chosen: small === "none" ? null : small }, root);
-	} catch (error) {
-		root.abortSignal?.throwIfAborted();
-		failed.push(error);
-	}
 	for (const { step, maker, folder } of steps.filter(({ maker, done }) => maker !== "" && !done)) {
 		const project = projects.find((each) => each === step);
 		if (project === undefined) continue;
@@ -120,7 +116,22 @@ export async function setUp(host: Host, root: Root): Promise<void> {
 			failed.push(error);
 		}
 	}
-	if (!byHand) await keepGlobal(pi, owner, root);
+	try {
+		if (!byHand) await keepGlobal(pi, owner, root);
+	} catch (error) {
+		root.abortSignal?.throwIfAborted();
+		failed.push(error);
+	}
+	// Last: it may wait for a provider's models.
+	try {
+		const small = await setSmall(pi, owner, host, root);
+		const isKnown = small === "none" && steps.find(({ step }) => step === STEPS.small)?.chosen === null;
+		if (small !== null && !isKnown)
+			await store.chose({ step: STEPS.small, chosen: small === "none" ? null : small }, root);
+	} catch (error) {
+		root.abortSignal?.throwIfAborted();
+		failed.push(error);
+	}
 	throwAny(failed);
 }
 
@@ -193,16 +204,22 @@ async function setModel(
 	if (now !== null && (!isOurs || offered.providers.value.includes(now.provider))) return null;
 	const things = await root.get(Things, {});
 	const rows = (await offered.list!({}, root)).filter(({ models }) => models.length > 0);
-	let claude: ProviderRows | undefined;
-	for (const row of rows)
-		if ((await things.kindOf({ thing: row.provider as ThingId }, root)) === ClaudeModels.name) claude = row;
-	const chosen = claude === undefined ? firstOf(rows) : fromClaude(claude);
+	const plans: { row: ProviderRows; order: number }[] = [];
+	for (const row of rows) {
+		const kind = await things.kindOf({ thing: row.provider as ThingId }, root);
+		const order = PLANS.findIndex(([each]) => each !== undefined && each === kind);
+		if (order >= 0) plans.push({ row, order });
+	}
+	const plan = plans.toSorted((a, b) => a.order - b.order)[0];
+	const chosen = plan === undefined ? firstOf(rows) : fromPlan(plan.row, PLANS[plan.order]!);
 	// The provider is here and its models are not, as while they load: tried again.
 	if (chosen === undefined) throw new Error("setup: no provider offers a model yet");
 	const model = { provider: chosen.provider, model: chosen.model, thinking: "medium" as const };
 	await as(owner, host, root, async (as) => {
 		const defaults = await as.get(SessionDefaultsKind.contract, { workspace: pi, thing: found.thing });
 		await withTicks(defaults, "edit")!.setFields({ model: model as SessionDefaults["model"] }, as);
+		// Ultimate and the coordinators on a plan's strongest model, where nobody set theirs.
+		if (plan !== undefined && !chosen.instead) await setFamilies(pi, model as ModelChoice, as);
 	});
 	return chosen;
 }
@@ -213,10 +230,27 @@ function firstOf(rows: readonly ProviderRows[]): Chosen | undefined {
 	return row && { provider: row.provider, model: row.models[0]!.model, instead: false };
 }
 
-function fromClaude({ provider, models }: Pick<ProviderRows, "provider" | "models">): Chosen {
+/** `instead`: the plan doesn't list its model, so it is Claude Code's own pick, or the first it lists. */
+function fromPlan(
+	{ provider, models }: Pick<ProviderRows, "provider" | "models">,
+	[kind, wanted]: (typeof PLANS)[number],
+): Chosen {
 	const listed = (id: string) => models.find(({ model }) => model === id);
-	const wanted = listed(WANTED);
-	return { provider, model: (wanted ?? listed(RECOMMENDED) ?? models[0]!).model, instead: wanted === undefined };
+	const found = listed(wanted);
+	const instead = (kind === ClaudeModels.name ? listed(RECOMMENDED) : undefined) ?? models[0]!;
+	return { provider, model: (found ?? instead).model, instead: found === undefined };
+}
+
+/** Ultimate's and the coordinators' rows of Model families, where they are empty. */
+async function setFamilies(pi: WorkspaceId, model: ModelChoice, as: Root): Promise<void> {
+	const row = await thingIn(pi, FamiliesKind.name as ThingsKind, as);
+	const thing = row && idOf(FamiliesKind, row);
+	if (thing === undefined) return;
+	const held = withTicks(await as.get(FamiliesKind.contract, { workspace: pi, thing }), "edit");
+	if (held === undefined) return;
+	const now = await until(held.families, () => true, as);
+	for (const family of ["ultimate", "coordinator"] as const)
+		if (now[family] === null) await held.setFamily({ family, model }, as);
 }
 
 /** Ultimate above all projects, as a fixed part of this Pi, with its session at hand. One somebody made is theirs. */
@@ -235,35 +269,9 @@ async function keep({ thing }: { readonly thing: ThingId }, person: PersonId, ro
 	await (await root.get(GlobalSession, {})).keep({ standing, person }, root);
 }
 
-/** Runs `fn` as `person`. */
-export function as<T>(person: PersonId, host: Host, root: Root, fn: (as: Root) => Promise<T>): Promise<T> {
-	return host.root(fn, root, { principal: { kind: "person", person, name: "" } });
-}
-
-/** The thing of kind `kind` living in `workspace`. */
-export async function thingIn(workspace: WorkspaceId, kind: ThingsKind, root: Root) {
-	const { list } = await root.get(ThingsList, { workspace, kind, from: "here" });
-	const watch = await list.watch(root);
-	await watch.stop();
-	return watch.value.rows[0];
-}
-type ThingsKind = (typeof GlobalKind)["name"];
-
 /** The projects right below Pi. */
 export async function projectsIn(root: Root): Promise<WorkspaceId[]> {
 	const watch = await (await root.get(Workspace, { workspace: PI_WORKSPACE })).children.watch(root);
 	await watch.stop();
 	return watch.value.rows.filter(({ kind }) => kind === Project.name).map(({ workspace }) => workspace);
-}
-
-/** The session defaults living in `workspace`. */
-export async function defaultsIn(
-	workspace: WorkspaceId,
-	root: Root,
-): Promise<{ readonly thing: SessionDefaultsId; readonly defaults: SessionDefaults } | undefined> {
-	const row = await thingIn(workspace, SessionDefaultsKind.name, root);
-	const thing = row && idOf(SessionDefaultsKind, row);
-	if (thing === undefined) return undefined;
-	const held = withTicks(await root.get(SessionDefaultsKind.contract, { workspace, thing }), "read")!;
-	return { thing, defaults: held.defaults.value };
 }

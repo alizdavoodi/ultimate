@@ -52,6 +52,7 @@ import {
 	setPromptCache,
 } from "@earendil-works/pi-roam/v1/server/providers";
 import { ShellVariableFollowers } from "@earendil-works/pi-roam/v1/server/shell-env";
+import { settled } from "../shared/errors.ts";
 import { usageCreditsAllowed } from "./cli/billing.ts";
 import { captureProcess, conflictingEnvironment, discoverClaudeModels, getClaudeStatus } from "./cli/claude-cli.ts";
 import { type DiscoveredClaudeModel, modelFromDiscovery } from "./cli/model-catalog.ts";
@@ -107,7 +108,7 @@ const CommandNow = obj({
 	version: str(),
 	path: str(),
 	checkedAt: EpochMs,
-	/** Its `CLAUDE_CONFIG_DIR`, and the plan it was logged in on last: with another one the usage is another login's. */
+	/** The folder of its login, where one is named, and the plan it was logged in on last: with another one the usage is another login's. */
 	configDir: str(),
 	plan: str(),
 });
@@ -239,7 +240,7 @@ function serveCli(host: FacetHost<PiRoamPrincipal>): void {
 			await self.tx(async (tx) => {
 				const draft = await tx.draft(found);
 				const known = await tx.draft(command);
-				const configDir = all.CLAUDE_CONFIG_DIR ?? "";
+				const configDir = all.PI_CLAUDE_CODE_CONFIG_DIR || all.CLAUDE_CONFIG_DIR || "";
 				const plan = state === "ready" ? (now.plan ?? "") : known.plan;
 				// Another login has other limits.
 				if (
@@ -273,7 +274,7 @@ function serveCli(host: FacetHost<PiRoamPrincipal>): void {
 					schedule.dueIn(asked !== at ? 0 : listed ? CHECK_MS : RETRY_MS);
 				}
 			});
-			line = run.catch(() => {});
+			line = settled(run);
 			return run;
 		};
 

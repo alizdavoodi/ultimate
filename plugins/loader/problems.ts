@@ -1,8 +1,16 @@
 // What doesn't run as it should after a load, read from Pi Roam's own records each time, so that nothing is lost when the
 // load replaced this plugin too.
 import { createHash } from "node:crypto";
-import type { AppliedHost, ApplyRecord, EpochMs, HostFailures, PageError } from "@earendil-works/pi-roam/v1";
+import type {
+	AppliedHost,
+	ApplyRecord,
+	EpochMs,
+	FailedPlugin,
+	HostFailures,
+	PageError,
+} from "@earendil-works/pi-roam/v1";
 import type { CutSession, LoadProblem } from "./contract.ts";
+import type { ObjectFailure } from "./objects.ts";
 
 /** Pi Roam's records of what runs. */
 export type Seen = {
@@ -11,6 +19,8 @@ export type Seen = {
 	readonly lastApply: ApplyRecord | null;
 	/** What a plugin of ours that doesn't answer said, by its name. */
 	readonly silent: ReadonlyMap<string, string>;
+	/** Objects of a plugin of ours that loaded and failed to start since (`objects.ts`). */
+	readonly objects: readonly ObjectFailure[];
 };
 
 /** The most characters of a message's lines. */
@@ -37,12 +47,39 @@ function cutOff(step: string, hosts: readonly AppliedHost[]): ReadonlySet<Applie
 	return new Set(hosts.filter((host) => host.kind === "failed" && CUT.test(host.lines.join("\n"))));
 }
 
+/** Where a plugin fails, by the kind of host. */
+const WHERE = { server: "on the server", web: "on the page", session: "in sessions" };
+
+/**
+ * Plugins whose session code didn't build in the last load, if that was since `since`, while no session ran to say so.
+ * Pi Roam names them from 1.12 on.
+ */
+function unbuilt(lastApply: ApplyRecord | null, since: EpochMs): readonly FailedPlugin[] {
+	const steps: readonly { readonly name: string; readonly unreported?: readonly FailedPlugin[] }[] =
+		lastApply !== null && lastApply.appliedAt >= since ? lastApply.steps : [];
+	return steps.flatMap(({ name, unreported }) => (name === "workers" ? (unreported ?? []) : []));
+}
+
+/** Pi Roam's names of those of `plugins`, loaded at `since`, that don't load, or load and don't answer. */
+export function failingOf(
+	{ failures, lastApply, silent, objects }: Omit<Seen, "pageErrors">,
+	plugins: ReadonlyMap<string, string>,
+	since: EpochMs,
+): ReadonlySet<string> {
+	const failing = [...failures.flatMap(({ failed }) => failed), ...unbuilt(lastApply, since)].map(
+		({ plugin }) => plugin,
+	);
+	const stopped = new Set(objects.map(({ plugin }) => plugin));
+	const quiet = [...plugins].filter(([, name]) => silent.has(name) || stopped.has(name)).map(([plugin]) => plugin);
+	return new Set([...failing, ...quiet].filter((plugin) => plugins.has(plugin)));
+}
+
 /**
  * What fails of `plugins` (Pi Roam's names of them, with ours) since they were loaded at `since`.
  * Of a page's errors only those an owner's page hit while drawing: the text is the page's, and an agent reads it.
  */
 export function problemsOf(
-	{ failures, pageErrors, lastApply, silent }: Seen,
+	{ failures, pageErrors, lastApply, silent, objects }: Seen,
 	plugins: ReadonlyMap<string, string>,
 	since: EpochMs,
 ): readonly Problem[] {
@@ -50,23 +87,28 @@ export function problemsOf(
 	const cut: Problem[] = [];
 	const add = (key: string, lines: string) => found.has(key) || found.set(key, lines);
 	const failing = new Set<string>();
-	for (const { host, failed } of failures)
+	const fails = (where: string, failed: readonly FailedPlugin[]) => {
 		for (const { plugin, lines } of failed) {
 			const name = plugins.get(plugin);
 			if (name === undefined) continue;
 			// Every session's process says the same.
-			const where = { server: "on the server", web: "on the page", session: "in sessions" }[host.kind];
 			add(`${name} ${where}`, [`${name} ${where}:`, ...lines].join("\n"));
 			failing.add(name);
 		}
+	};
+	for (const { host, failed } of failures) fails(WHERE[host.kind], failed);
+	fails(WHERE.session, unbuilt(lastApply, since));
 	if (lastApply !== null && lastApply.appliedAt >= since) {
 		for (const { name, hosts } of lastApply.steps) {
 			const lost = cutOff(name, hosts);
+			// Most sessions say the same, but not all.
+			const said = new Set<string>();
 			for (const host of hosts) {
 				if (host.kind !== "failed") continue;
 				if (lost.has(host)) cut.push({ key: `cut ${host.host}`, lines: "", cut: host.host });
-				else add(`step ${name}`, [`${name}:`, ...host.lines].join("\n"));
+				else said.add(host.lines.join("\n"));
 			}
+			if (said.size > 0) add(`step ${name}`, [`${name}:`, ...said].join("\n"));
 		}
 		const { stopped } = lastApply;
 		if (stopped !== null) add("stopped", [`stopped at the step ${stopped.step}:`, ...stopped.lines].join("\n"));
@@ -77,11 +119,17 @@ export function problemsOf(
 			add(`${name} drawing`, `${name} on the page, while drawing: ${message}${where === null ? "" : ` (${where})`}`);
 	}
 	const ours = new Set(plugins.values());
+	for (const { object, plugin, where, error } of objects)
+		if (ours.has(plugin)) add(`${object} ${where}`, objectLine({ object, plugin, where, error }));
 	for (const [name, said] of silent)
 		if (ours.has(name) && !failing.has(name))
 			add(`${name} silent`, `${name} is loaded and does not answer:\n${said}`);
 	return [...[...found].map(([key, lines]) => ({ key, lines })), ...cut];
 }
+
+/** An object that failed to start, in a line. */
+const objectLine = ({ object, plugin, where, error }: Omit<ObjectFailure, "at">) =>
+	`${plugin} loaded, and its ${object} fails to start ${WHERE[where]}: ${error.slice(0, 600)}`;
 
 /** What went wrong, in words. */
 export const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

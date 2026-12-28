@@ -22,6 +22,7 @@ import { namedContext, useHeldEach, useLocate, usePageSlot, useWorkspace } from 
 import type { RailModel, RailRow } from "@earendil-works/pi-roam/v1/web/coding";
 import { useContext, useMemo } from "react";
 import { GlobalKind, StandingKind } from "../agent/contract.ts";
+import { ScheduleKind } from "../automations/contract.ts";
 import { type Branch, type GithubRepository, type QueueItem, RepositoryKind } from "../branches/contract.ts";
 import { type ProjectLook, useProjectLooks } from "../branches/contract.web.ts";
 import { GoalsKind, type Waits } from "../goals/contract.ts";
@@ -198,41 +199,46 @@ const landerRow = ({ workspace, path }: WorkspaceRow, row: ThingListRow): ThingR
 	path,
 });
 
-/** The global Ultimate, for owners alone: its session's row among those right at Global, and its memory. */
+/** The global Ultimate, for owners alone: its session's row among those right at Global, its memory and automations. */
 export type Global = {
 	readonly row: WorkspaceRow;
 	/** Global itself, where the memory lives. */
 	readonly pi: WorkspaceId;
 	readonly memory: ThingId;
+	/** The automations at Global, its own among them, which its row's menu opens instead of a row of their own. */
+	readonly automations: ThingId | undefined;
 };
 
 export function useGlobal(model: RailModel): Global | undefined {
 	const root = model.source.useLevel(model.root, model.rootPath);
 	const level = root.kind === "ready" ? model.level(root.value) : undefined;
 	const pi = level?.workspace;
-	const { things } = useThingsOf(
-		useMemo(() => (pi === undefined ? [] : [{ workspace: pi }]), [pi]),
-		GlobalKind,
-	);
+	const here = useMemo(() => (pi === undefined ? [] : [{ workspace: pi }]), [pi]);
+	const { things } = useThingsOf(here, GlobalKind);
 	const [held] = useHeldEach(GlobalKind.contract, things, SESSION);
 	const session = held?.kind === "ready" ? held.held.data.session : null;
 	const row = level?.sessions.find((each) => each.workspace === session);
 	const memory = things[0]?.thing;
+	const automations = useThingsOf(here, ScheduleKind).things[0]?.thing;
 	const isThere = row?.kind === "workspace" && pi !== undefined && memory !== undefined;
-	return useMemo(() => (isThere ? { row, pi, memory } : undefined), [isThere, row, pi, memory]);
+	return useMemo(
+		() => (isThere ? { row, pi, memory, automations } : undefined),
+		[isThere, row, pi, memory, automations],
+	);
 }
 
 const isProject = (row: RailRow): row is WorkspaceRow =>
 	row.kind === "workspace" && row.workspaceKind === Project.name && row.presence.kind === "present";
 
 /** The one thing of `Kind` living in each of `places`, as the kind's contract takes it; `loading` while some may come. */
-function useThingsOf<
+export function useThingsOf<
 	K extends
 		| typeof StandingKind
 		| typeof GlobalKind
 		| typeof RepositoryKind
 		| typeof GoalsKind
 		| typeof SpecialistsKind
+		| typeof ScheduleKind
 		| typeof AgentKind,
 >(places: readonly Pick<WorkspaceRow, "workspace">[], Kind: K) {
 	const params = places.map(({ workspace }) => ({ workspace, kind: Kind.name, from: "here" as const }));
@@ -251,7 +257,7 @@ function useThingsOf<
 		[lists, places, Kind],
 	);
 }
-const isLoading = ({ kind }: { readonly kind: string }) => kind === "loading";
+export const isLoading = ({ kind }: { readonly kind: string }) => kind === "loading";
 
 /** The @ultimate this person opened last on this device: its session. */
 export const LastUltimate = shellPlugin.pageSlot<SessionId | null>("last-ultimate", {
@@ -290,12 +296,14 @@ export function useFirstUltimate(): SessionId | null | undefined {
 		GlobalKind,
 	);
 	const [global] = useHeldEach(GlobalKind.contract, above, SESSION);
+	// Read on every path, as the page's read tracker counts a member read only when it is used.
+	const globalSession = global?.kind === "ready" ? global.held.data.session : null;
 	if (!search) return lastAt.kind === "ready" ? last : undefined;
 	if (isLoading(pi) || loading || standings.some(isLoading) || located.some(isLoading)) return undefined;
 	const at = located.findIndex((each) => each.kind === "ready" && each.held.data.located.kind === "ready");
 	if (sessions[at] !== undefined) return sessions[at];
 	if (finding || (global !== undefined && isLoading(global))) return undefined;
-	return global?.kind === "ready" ? global.held.data.session : null;
+	return globalSession;
 }
 const CHILDREN = ["info", "children"] as const;
 const LOCATED = ["located"] as const;

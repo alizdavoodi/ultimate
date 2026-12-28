@@ -24,6 +24,7 @@ import { GlobalNow, ultimateIn } from "../agent/contract.server.ts";
 import {
 	CONFIGURE,
 	COORDINATOR,
+	OWN_REPOSITORY_SETTINGS,
 	type ProjectReady,
 	ProjectSetup,
 	REPOSITORY_SETTINGS,
@@ -42,7 +43,8 @@ import { foundIn } from "./found.ts";
 import { folderOf, setUpProject } from "./project.ts";
 import { projectSettings } from "./project-settings.ts";
 import { isChange, repositoryBy, repositoryFor, repositoryIn } from "./repository.ts";
-import { type Alone, as, type Host, inTurn, projectsIn, type Root, thingIn } from "./steps.ts";
+import { as, type Host, type Root, thingIn } from "./roots.ts";
+import { type Alone, inTurn, projectsIn } from "./steps.ts";
 import { SetupStore } from "./store.ts";
 
 /** How long a new @ultimate may take to have its session, in ms. */
@@ -195,7 +197,8 @@ async function ofOwnProject(
 	const place = { project, name: await nameOf(project, root) };
 	return next(async () => {
 		// Only once it is its turn: a role may be given while it waits.
-		if (isChange(wanted) && (await othersHere(root))) await ownerAsking(mine, task, own(REPOSITORY_SETTINGS), root);
+		if (isChange(wanted) && (await othersHere(root)))
+			await ownerAsking(mine, task, own(OWN_REPOSITORY_SETTINGS), root);
 		return repositoryBy(session, place, wanted, root);
 	});
 }

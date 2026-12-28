@@ -4,11 +4,19 @@ How a chat looks: a run as one line that unfolds, a card for each tool call, fol
 
 ## For people
 
-- **Who is speaking** stands above each turn of an agent: @ultimate, a coordinator by its label, a helper with its role, a specialist by its name, a thread, or the session by its title, with the sign and colour they have
+- **Who is speaking** stands above each turn of an agent: @ultimate, a coordinator by its label, a helper with its role, a specialist by its name, a thread, a side chat by its title with @ultimate's U in grey, or another session by its title, with the sign and colour they have
   in the sidebar. Once per turn, not above each paragraph; it isn't part of what you copy.
+- **Above who is speaking**, as a divider across the chat, what changed at that run: another model or thinking level, or the provider's cache missed. It is [`ultimate.context`](../context/README.md)'s.
 - **A run is one line.** While the agent works it begins with what the agent does right now ("Reading", "Scripting"), counts what it did so far and shows the step it is on with its newest thoughts. Done, one quiet line stays ("Worked · 3 reads · 1 command · 9 steps · 1m 3s"). A press unfolds the
   steps in the chat.
 - **Tool calls** are cards: a line with a sign, words, figures and time, which opens to what the tool was given and gave back. A command shows its programs, an edit its diff, a script its code and calls.
+- **A command that runs** counts how long it has run, then how long it may still take: until its `sleep` is over or its `timeout` ends it, else "/ 10m", the tool's limit. In the opened card the step that runs
+  now is marked with how long it has run, or how long it may still take; each step that is over shows how long it took, from 100 ms on, also once the command is done. On the machine the Pi runs on, bash itself tells which step runs
+  ([`ultimate.crew`](../crew/README.md)). Elsewhere only the words can tell (the `sleep`s, an `echo` or a `cat` into a file between them, and the last step once those are over), and after anything else nothing is marked.
+  Without crew the card counts nothing until the command is done.
+- **A skill read whole**, by `read` or a lone `cat` of its `SKILL.md`, is a card of its own: the cap, its name, "home" or "project", its size. Open, its path, its description and its text as
+  Markdown, with a key to show the file as it is. A part of the file stays a plain read.
+- **Under an answer** its buttons and the time show while the mouse is on it or the keyboard is in that row; where nothing hovers, always. What tells a result or is at work stays, as Copy's "copied" and the key that stops reading aloud, and so do its threads.
 - **News** (a note, a landing, a test's end) and **messages between agents** are one line that unfolds in place: what happened, whose, the start of the words. What failed has a second line with why. What people write is never folded.
 - **A failure is told once**, as the provider's sentence: "The answer failed · Overloaded · tried 4 times". A press shows all that the provider sent. What holds no sentence stands there as it came.
 - **A band of light** along the foot of the message box says that the agent of this chat works, also while you type. With reduced motion it stands still.
@@ -27,6 +35,9 @@ Everyone who may read a chat sees all of this. It shows nothing the reader could
 It replaces parts of Pi Roam's page (`RunLine`, `SenderLine`), fills one (`TurnHead`, after 1.12 `RunHead`), gives its share button (`SessionHere`) another place, and restyles the rest with CSS. A failure's notice is no such part: our words are put into it on the page (`failures.tsx`), and `../shared/failure.ts` reads the sentence out of what providers send. Everything is drawn from what the page has already; no model is asked for a summary. Only a longer command's plain line comes from one, by [`ultimate.functions`](../functions/README.md). Commands are read with the parser `unbash`; one it
 can't read stays as written. The colours come from [`ultimate.shell`](../shell/README.md), and from Pi Roam where that is off. If a part fails, Pi Roam's own shows there.
 
+- **What an agent does right now, elsewhere** (`contract.web.ts`, `LiveWork`): the head of its run's line, its step and its newest thoughts and words (there is no chat beside it, so what it wrote stays), growing with them up to a few lines, for a card or a list. A model may send no thinking text at all (GPT Astra through Codex sent none when tried): then the words it writes between its calls are all it shows. It follows that conversation's feed (`AgentConversation`, public in Pi Roam)
+  with the reader's own right, only while it is in sight, and draws at most ten times a second. The caller takes it away once the agent is done. Its counts and time are of all the agent's work since it was last asked, and a very long one (over 500 entries before what the feed begins with) shows no counts.
+- **Words that come in change texts, not elements** (`FadingWords`): each element that comes or goes has the browser check the `:has()` rules of the whole page. With an element per word, four agents at once took half of the page's time.
 - **What changes out of sight is laid out at once**, a message or a run's step (`changed-rows.ts`). Pi Roam skips messages out of sight, and with a screen reader or the like on, Chromium's tab can crash over one
   that changed while skipped, as when a code block gets its colours. Whoever adds `content-visibility: auto` somewhere has to do the same there, and never switch it on what is in sight: in a zoomed page its text moves by
   part of a pixel each time, which flickers.

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { contents, digest, sha256 } from "./builds.mjs";
-import { clean, current, installOf, make, NoPatches, originalOf, switchTo, wanted } from "./patches.mjs";
+import { buildOf, clean, current, installOf, make, NoPatches, originalOf, switchTo, wanted } from "./patches.mjs";
 
 const BUILD = "202601010000";
 /** Stands for Pi Roam's command: starts, lists one plugin, stops. `$1` of `start` in a copy told to hang never ends. */
@@ -73,6 +73,8 @@ it("patches a copy, changes nothing the second time, and leaves the original as 
 	clean(install);
 	assert.equal(all(), patched);
 	switchTo(install, originalOf(copy.name));
+	// The build an update left stays for `ultimate back`, until the next update.
+	assert.deepEqual(clean(install, [copy.name]), { removed: [], inUse: [] });
 	assert.deepEqual(clean(install), { removed: [copy.name], inUse: [] });
 	assert.equal(all(), before);
 });
@@ -98,17 +100,25 @@ it("knows only pi.dev's folder, as it is today", () => {
 	assert.throws(() => installOf(command), NoPatches);
 });
 
-it("keeps a copy that something still runs from", async () => {
-	const copy = wanted(install, sets);
-	await make(install, copy);
-	const pi = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", join(install.builds, copy.name, "node_modules/server.js")]);
-	try {
-		assert.deepEqual(clean(install), { removed: [], inUse: [copy.name] });
-	} finally {
-		pi.kill();
-		await new Promise((resolve) => pi.once("exit", resolve));
-	}
-	assert.deepEqual(clean(install).removed, [copy.name]);
+it("keeps a copy that something still runs from, by whatever path, and only that install's", async () => {
+	const { name } = wanted(install, sets);
+	const cleanedWhile = async (builds) => {
+		await make(install, wanted(install, sets));
+		const pi = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", join(builds, name, "node_modules/server.js")]);
+		try {
+			return { ...clean(install), runs: buildOf(install, pi.pid) };
+		} finally {
+			pi.kill();
+			await new Promise((resolve) => pi.once("exit", resolve));
+		}
+	};
+	symlinkSync(install.root, join(home, "a link"));
+	const another = join(home, "another install/pi-roam");
+	mkdirSync(join(another, name), { recursive: true });
+	assert.deepEqual(await cleanedWhile(install.builds), { removed: [], inUse: [name], runs: name });
+	assert.deepEqual(await cleanedWhile(join(home, "a link/pi-roam")), { removed: [], inUse: [name], runs: name });
+	assert.deepEqual(await cleanedWhile(join(home, "gone/pi-roam")), { removed: [], inUse: [name], runs: undefined });
+	assert.deepEqual(await cleanedWhile(another), { removed: [name], inUse: [], runs: undefined });
 	assert.equal(all(), before);
 });
 

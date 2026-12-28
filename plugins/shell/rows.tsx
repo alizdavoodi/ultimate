@@ -1,6 +1,8 @@
 // The rows of @ultimate, a coordinator and the lander: Pi Roam's row, and below it a line of ours that says how it stands.
-import { sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { NeurologyIcon, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { sessionOf, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AddIcon, HistoryIcon, homePath, NeurologyIcon, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type RailModel, type RailRow, RailRowView } from "@earendil-works/pi-roam/v1/web/coding";
 import { reasonOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
@@ -101,14 +103,21 @@ export function endedAt({ branch, row }: Pick<Item, "branch" | "row">) {
 	return row?.presence.kind === "present" ? row.presence.touchedAt : branch.changedAt;
 }
 
-/** `model` for @ultimate's row, whose menu also opens its memory. */
+/** `model` for @ultimate's row, whose menu also opens its memory, and at the sidebar's least detail starts a session where its + is gone. */
 export function useStandingModel(
 	model: RailModel,
 	workspace: WorkspaceId,
 	thing: Ours["memory"],
 	title: "memory" | "globalMemory",
+	/** The global one's: they have no row of their own. */
+	automations?: ThingId,
 ): RailModel {
-	const href = useLinks().href({ kind: "thing", workspace, thing });
+	const links = useLinks();
+	const href = links.href({ kind: "thing", workspace, thing });
+	const listed = automations && links.href({ kind: "thing", workspace, thing: automations });
+	const facts = model.source.useFacts(workspace);
+	const starts =
+		model.thingsShown === "none" && facts.kind === "ready" && facts.value.makes.includes(SessionWorkspace.name);
 	return useMemo(() => {
 		const { menus } = model;
 		const memory = {
@@ -119,17 +128,42 @@ export function useStandingModel(
 			kind: "link",
 			href,
 		} as const;
+		const items = [
+			memory,
+			...(listed === undefined
+				? []
+				: [
+						{
+							...memory,
+							id: shellPlugin.id("automations"),
+							title: messages.message("globalAutomations"),
+							icon: HistoryIcon,
+							href: listed,
+						},
+					]),
+			...(starts
+				? [
+						{
+							...memory,
+							id: shellPlugin.id("new-session"),
+							title: messages.message("newSession"),
+							icon: AddIcon,
+							href: homePath(["~new", workspace], CodingApp),
+						},
+					]
+				: []),
+		];
 		return {
 			...model,
 			menus: {
 				...menus,
 				menu: (row, levels) => {
 					const menu = menus.menu(row, levels);
-					return menu.kind === "ready" ? { ...menu, items: [memory, ...menu.items] } : menu;
+					return menu.kind === "ready" ? { ...menu, items: [...items, ...menu.items] } : menu;
 				},
 			},
 		};
-	}, [model, href, title]);
+	}, [model, href, listed, title, starts, workspace]);
 }
 
 /** How many are stuck: also where they are out of sight. */
@@ -138,34 +172,75 @@ export function Stuck({ count }: { readonly count: number }) {
 	return count === 0 ? null : <span className={tree.failed}>{t("stuckCount", count)}</span>;
 }
 
-type StandingProps = { readonly row: WorkspaceRow; readonly model: RailModel; readonly stuck: number };
+type StandingProps = {
+	readonly row: WorkspaceRow;
+	readonly model: RailModel;
+	readonly stuck: number;
+	/** The one above all projects: its name is the wordmark, with its + and access mark beside it, and its state below. */
+	readonly above?: boolean;
+};
 
-export function Standing({ row, model, stuck }: StandingProps) {
+/** @ultimate: the wordmark with its state beside it, as a coordinator's label; below it its age, and what it asks. */
+export function Standing({ row, model, stuck, above = false }: StandingProps) {
 	const asking = useContext(AskingNow);
 	const state = stateOf(row, asking, useContext(TestingNow), useContext(MinuteNow));
 	const machine = useMachineOf(row.workspace);
 	const wanted = useWanted(row, state);
 	// The rows below stay where they are: a question that comes meanwhile keeps to the line that was there.
-	const { shown, still } = useStill(wanted);
+	const { shown } = useStill(wanted);
 	const asks = stuck === 0 ? (shown ?? wanted) : undefined;
-	const title = useRowTitle(row, state);
+	const title = [row.name, useRowTitle(row, state)].filter(Boolean).join("\n");
+	const marked = (useContext(UnreadOf).get(row.workspace)?.reasons.length ?? 0) > 0;
+	// With nothing to say below, its age stands at the end of its one line, as a coordinator's.
+	const quiet = !above && asks === undefined && stuck === 0 && !machine && (!marked || state === "waits");
+	// Quiet, its age ends its one line where every row's end stands, and ⋯ takes its place; else how much waits stands
+	// after its age, below the + at the end of its first line.
+	const own = useMemo<RailModel>(
+		() => ({ ...model, look: (each) => ({ ...model.look(each), line: quiet ? AgeEnd : undefined }) }),
+		[model, quiet],
+	);
 	return (
 		<div className={styles.standing}>
-			<div className={styles.entry} data-ultimate-row="standing" data-ultimate-state={state} title={title}>
-				<RailRowView model={model} row={row} />
-				<p className={styles.below}>
-					<Word row={row} state={state} />
-					{asks === undefined ? null : (
-						// That it waits for this person has no word: what it asks stands there.
-						<span className={styles.asks} data-short={still && shown === undefined ? "" : undefined}>
-							{asks}
+			<div
+				className={
+					above ? styles.entry : `${styles.entry} ${styles.coordinator}${quiet ? ` ${styles.oneLine}` : ""}`
+				}
+				data-quiet={quiet ? "" : undefined}
+				data-ultimate-row="standing"
+				data-ultimate-state={state}
+				title={title}
+			>
+				<AgeNow value={<Since row={row} state={state} />}>
+					<RailRowView model={own} row={row} />
+				</AgeNow>
+				{above ? null : (
+					<p className={`${styles.below} ${styles.inPlace}`}>
+						<span className={styles.said}>
+							<span aria-hidden className={styles.wordmark}>
+								Ultimate
+							</span>
+							<Word row={row} state={state} />
 						</span>
-					)}
-					<Stuck count={stuck} />
-					{machine && <OnMachine machine={machine} />}
-					<Since row={row} state={state} />
-				</p>
-				{stuck === 0 || shown === undefined ? null : <p className={styles.why}>{shown}</p>}
+					</p>
+				)}
+				{quiet ? null : (
+					<p className={styles.below}>
+						{above ? <Word row={row} state={state} /> : null}
+						{asks === undefined ? null : (
+							// That it waits for this person has no word: what it asks stands there.
+							<span className={styles.asks}>{asks}</span>
+						)}
+						<Stuck count={stuck} />
+						{machine && <OnMachine machine={machine} />}
+						<Since row={row} state={state} />
+						<UnreadEnd row={row} />
+					</p>
+				)}
+				{stuck === 0 || shown === undefined ? null : (
+					<p className={styles.why} data-asks="">
+						{shown}
+					</p>
+				)}
 				<Reasons row={row} />
 			</div>
 		</div>
@@ -201,7 +276,7 @@ export function Coordinator({ item, model }: { readonly item: Item; readonly mod
 				: state === "stuck"
 					? whyStuck()
 					: (tested ?? wanted),
-		state === "stuck" || state === "waits",
+		state === "stuck",
 	);
 	// Where ⋯ takes its place, as in every row of one line.
 	const own = useMemo<RailModel>(
@@ -247,7 +322,11 @@ export function Coordinator({ item, model }: { readonly item: Item; readonly mod
 			</p>
 			{state === "landing" ? <Landing steps={branch.item?.steps ?? []} /> : null}
 			{machineSays ? <p className={styles.why}>{machineSays}</p> : null}
-			{why ? <p className={styles.why}>{unmarked(why)}</p> : null}
+			{why ? (
+				<p className={styles.why} data-asks={why === wanted ? "" : undefined}>
+					{unmarked(why)}
+				</p>
+			) : null}
 			<Reasons row={row} />
 		</div>
 	);
@@ -291,17 +370,22 @@ function useSameHeight(why: string | undefined, long: boolean): string | undefin
 function useWanted(row: WorkspaceRow | undefined, state: State): string | undefined {
 	const { t } = useMessages(messages);
 	const need = useContext(AskingNow).you.get(row?.workspace as WorkspaceId);
-	if (state !== "waits" || need === undefined) return undefined;
+	// Also while it works: what this person has to answer is said whatever else goes on.
+	if ((state !== "waits" && state !== "working") || need === undefined) return undefined;
 	return need.landing ? t("yourYes") : need.text;
 }
 
 /** What `row`'s session wants of this person, as a line below its row. */
 export function Wanted({ row, state }: { readonly row: WorkspaceRow; readonly state: State }) {
 	const wanted = useWanted(row, state);
-	return wanted === undefined ? null : <p className={styles.why}>{wanted}</p>;
+	return wanted === undefined ? null : (
+		<p className={styles.why} data-asks="">
+			{wanted}
+		</p>
+	);
 }
 
-/** Why answers in `row`'s session are unread for this person, in their agent's words. */
+/** Why answers in `row`'s session are unread for this person, in their agent's words; not while it asks them something, which comes first. */
 export function Reasons({ row }: { readonly row: WorkspaceRow | undefined }) {
 	const { reasons = [], ids = [] } = useContext(UnreadOf).get(row?.workspace as WorkspaceId) ?? {};
 	const { t } = useMessages(messages);
@@ -309,7 +393,8 @@ export function Reasons({ row }: { readonly row: WorkspaceRow | undefined }) {
 	const readTo = useReadTo();
 	// The rows below stay where they are while somebody is about to press one.
 	const { shown } = useStill(reasons.join(" · "));
-	if (shown === "" || row === undefined) return null;
+	const asks = useContext(AskingNow).you.has(row?.workspace as WorkspaceId);
+	if (shown === "" || row === undefined || asks) return null;
 	const read = () => {
 		see(ids);
 		if (row.presence.kind === "present") readTo(row.workspace, row.presence.summary?.answeredAt);

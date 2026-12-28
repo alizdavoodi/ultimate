@@ -5,6 +5,7 @@ import { ToolCards } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { duration } from "../shared/duration.ts";
+import { Elapsed } from "../shared/elapsed.tsx";
 import { Guard } from "../shared/guard.tsx";
 import { Chevron } from "../shared/icons.tsx";
 import { messages } from "./messages.ts";
@@ -36,16 +37,6 @@ function Line({ run: source, root, conversation }: RunLineProps) {
 	const live = working || tucking;
 	const head = useRef<HTMLButtonElement>(null);
 	const list = useId();
-	const current = working ? currentStep(run) : undefined;
-	const phase = useCalm(current === undefined ? "thought" : phaseOf(current));
-	const thoughts = useMemo(
-		() =>
-			steps
-				.flatMap((step) => (step.kind === "thought" ? [{ id: nameOf(step), text: plainThought(step.text) }] : []))
-				.filter(({ text }) => text !== "")
-				.slice(-5),
-		[steps],
-	);
 	/** Folds from the list's end, and keeps the line under the pointer. */
 	const foldFrom = (from: Element) => {
 		const scroller = from.closest("[data-transcript-scroller]");
@@ -76,17 +67,7 @@ function Line({ run: source, root, conversation }: RunLineProps) {
 					{working && !open ? <span className={styles.dot} /> : null}
 					<Chevron />
 				</span>
-				<span className={styles.words}>
-					{working ? (
-						<span className={`${styles.shimmer} ${styles.phase}`}>{t("phase", phase)}</span>
-					) : (
-						<span className={styles.worked}>{t("runWorked")}</span>
-					)}
-					<span className={styles.counts}>
-						<Counts run={run} />
-					</span>
-					<Time run={run} />
-				</span>
+				<RunWords run={run} />
 			</button>
 			<output className={styles.hidden}>{live ? t(working ? "runWorking" : "runWorked") : ""}</output>
 			{open && steps.length > 0 ? (
@@ -107,10 +88,7 @@ function Line({ run: source, root, conversation }: RunLineProps) {
 			{live && !open ? (
 				<div className={styles.live} data-tucking={tucking ? "" : undefined}>
 					<div>
-						<div className={styles.stepBox}>
-							<CurrentStep conversation={conversation} step={current} told={thoughts.length > 0} />
-						</div>
-						{thoughts.length === 0 ? null : <Thoughts thoughts={thoughts} />}
+						<RunNow conversation={conversation} run={run} />
 					</div>
 				</div>
 			) : null}
@@ -118,7 +96,63 @@ function Line({ run: source, root, conversation }: RunLineProps) {
 	);
 }
 
-const phaseOf = (step: RunStep) => (step.kind === "call" ? categoryOf(step.call) : "thought");
+type WordsProps = {
+	readonly run: Run;
+	/** Left out: its counts, its time. */
+	readonly without?: { readonly counts?: boolean; readonly time?: boolean };
+};
+
+/** The words of a run's line: what the agent does now, what it did so far, for how long. */
+export function RunWords({ run, without = {} }: WordsProps) {
+	const { t } = useMessages(messages);
+	const { working } = run;
+	const current = working ? currentStep(run) : undefined;
+	const phase = useCalm(current === undefined ? "thought" : phaseOf(current));
+	return (
+		<span className={styles.words}>
+			{working ? (
+				<span className={`${styles.shimmer} ${styles.phase}`}>{t("phase", phase)}</span>
+			) : (
+				<span className={styles.worked}>{t("runWorked")}</span>
+			)}
+			<span className={styles.counts}>{without.counts ? null : <Counts run={run} />}</span>
+			{without.time ? null : <Time run={run} />}
+		</span>
+	);
+}
+
+type NowProps = { readonly run: Run } & Pick<RunLineProps, "conversation"> & {
+		/** Its words stand nowhere else, as outside its chat: what it wrote stays among its thoughts once it is written. */
+		readonly words?: boolean;
+	};
+
+/** What stands below a working line: the step it is on and its newest thoughts. */
+export function RunNow({ run, conversation, words = false }: NowProps) {
+	const { working, steps } = run;
+	const current = working ? currentStep(run) : undefined;
+	const thoughts = useMemo(
+		() =>
+			steps
+				.flatMap((step) => (isWords(step, words) ? [{ id: nameOf(step), text: plainThought(step.text) }] : []))
+				.filter(({ text }) => text !== "")
+				.slice(-5),
+		[steps, words],
+	);
+	return (
+		<>
+			<div className={styles.stepBox}>
+				<CurrentStep conversation={conversation} step={current} told={thoughts.length > 0} />
+			</div>
+			{thoughts.length === 0 ? null : <Thoughts thoughts={thoughts} />}
+		</>
+	);
+}
+
+/** In a chat an answer's words stand by themselves once written, not in the run; only those being written come from elsewhere (`live-run.ts`). */
+const isWords = (step: RunStep, words: boolean): step is Exclude<RunStep, { readonly kind: "call" }> =>
+	step.kind === "thought" || (step.kind === "note" && (step.streaming || words));
+const phaseOf = (step: RunStep) =>
+	step.kind === "call" ? categoryOf(step.call) : step.kind === "note" ? "writing" : "thought";
 
 /** `value`, once it stayed for a moment and the one before it could be read: quick steps don't make the word flicker. */
 function useCalm<T>(value: T): T {
@@ -214,23 +248,13 @@ function Counts({ run }: { readonly run: Run }) {
 const tookOf = ({ working, startedAt, endedAt }: Run) =>
 	working || startedAt === undefined || endedAt === undefined ? undefined : duration(endedAt - startedAt);
 
-/** The run's time; while it works written into the element each second, without a render. */
+/** The run's time: counted while it works, else how long it took. */
 function Time({ run }: { readonly run: Run }) {
 	const { working, startedAt } = run;
-	const element = useRef<HTMLSpanElement>(null);
-	useEffect(() => {
-		if (!working || startedAt === undefined) return;
-		const write = () => {
-			if (element.current !== null) element.current.textContent = duration(Date.now() - startedAt);
-		};
-		write();
-		const timer = setInterval(write, 1000);
-		return () => clearInterval(timer);
-	}, [working, startedAt]);
 	if (startedAt === undefined) return null;
-	return (
-		<span className={styles.time} key={working ? "counting" : "total"} ref={element}>
-			{tookOf(run)}
-		</span>
+	return working ? (
+		<Elapsed className={styles.time} since={startedAt} />
+	) : (
+		<span className={styles.time}>{tookOf(run)}</span>
 	);
 }

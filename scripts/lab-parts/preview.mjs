@@ -10,7 +10,9 @@ const NEXT_PORT = 4831;
 export async function preview(lab, { path = "/", title, hours = 24 }) {
 	if (!(hours > 0 && hours <= 36)) throw new Error("--hours takes more than 0, at most 36");
 	const { host } = await keeper(lab, "preview");
-	if (lab.preview === undefined) execFileSync(join(WORKTREE, "scripts/public-address"), [host], { env: { ...process.env, ...labEnv(lab) }, stdio: ["ignore", "ignore", "inherit"] });
+	// In the lab's own Pi, which needn't be the one this process works with (the flow `preview` makes labs of its own).
+	if (lab.preview === undefined)
+		execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, "public-address.mjs"), host], { env: { ...process.env, ...labEnv(lab) }, stdio: ["ignore", "ignore", "inherit"] });
 	const [name, port] = host.split(":");
 	const url = `https://${host}/preview/${lab.id}`;
 	const branch = () => execFileSync("git", ["-C", WORKTREE, "branch", "--show-current"], { encoding: "utf8" }).trim();

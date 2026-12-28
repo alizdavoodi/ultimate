@@ -404,6 +404,7 @@
 		transition: opacity var(--semantic-transition-fade-content-duration);
 	}
 
+	[data-transcript-answer-foot]:has(:focus-visible, [data-popup-open]) > .figure[data-context-figure="message"],
 	:is([data-transcript-answer], [data-transcript-user]):hover .figure[data-context-figure="message"] {
 		opacity: 1;
 	}
@@ -494,9 +495,15 @@
 /* What a helper, another agent or a plugin sent: the answer right below says the same, so where the figure would always show
  * there is none. */
 @media (hover: none) {
-	[data-transcript-user]:not([data-transcript-user="own"], [data-transcript-user="person"]) > .messageFoot {
+	[data-transcript-user]:not([data-transcript-user="own"], [data-transcript-user="person"]) .messageFoot {
 		display: none;
 	}
+}
+
+/* Nor, with a mouse either, under what a plugin draws: a note, a landing, an answered question. Pi Roam 1.12 with our patch
+ * has no place there, its `main` has one, and puts the part into an element of its own: so no rule here asks for a direct child. */
+[data-transcript-user]:has(> * > [data-transcript-drawn]) .messageFoot {
+	display: none;
 }
 
 /* In the room below a message, which is no higher with it. */
@@ -508,10 +515,43 @@
 	margin-block-end: -1.25rem;
 }
 
-[data-transcript-user="own"] > .messageFoot {
+[data-transcript-user="own"] .messageFoot {
 	justify-content: flex-end;
 }
 
 .said {
 	margin: 0;
+}
+
+/* Where a skill is from, and whether it was read: facts, after its name. */
+.tag {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font-family: var(--semantic-font-family-code);
+	font-size: var(--semantic-typography-ui-tertiary-font-size);
+}
+
+.link {
+	color: var(--semantic-color-text-link);
+}
+
+/* Under a card that ends a turn, a question's: the figures alone, where an answer's row has them, their text in line with the card. */
+.cardFoot {
+	display: flex;
+	margin-block-start: var(--semantic-dimension-space-gap-small);
+
+	& > .figure {
+		max-inline-size: calc(100% + 0.75rem);
+		margin-inline: -0.375rem;
+	}
+}
+
+.cardFoot:empty {
+	display: none;
+}
+
+@media (hover: hover) {
+	[data-transcript-call]:hover .cardFoot > .figure[data-context-figure="message"] {
+		opacity: 1;
+	}
 }

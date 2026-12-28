@@ -8,7 +8,7 @@ import type { Category } from "./run-words.ts";
 const counting =
 	(words: Readonly<Record<Category, readonly [one: string, many: string]>>) => (of: Category, count: number) =>
 		`${count} ${words[of][count === 1 ? 0 : 1]}`;
-const naming = (words: Readonly<Record<Category, string>>) => (of: Category) => words[of];
+const naming = (words: Readonly<Record<Category | "writing", string>>) => (of: Category | "writing") => words[of];
 
 export const messages = transcriptPlugin.messages({
 	en: {
@@ -20,6 +20,9 @@ export const messages = transcriptPlugin.messages({
 		tool_interrupted: "interrupted",
 		tool_cancelled: "cancelled",
 		toolTimeout: "timeout",
+		timeLeft: (time: string) => `${time} left`,
+		timeLimit: (time: string) => `It ends after ${time} at the latest`,
+		runsNow: "runs now",
 		toolOutput: "Output",
 		toolError: "Error",
 		toolNoOutput: "no output",
@@ -29,6 +32,10 @@ export const messages = transcriptPlugin.messages({
 		added: "added",
 		removed: "removed",
 		lines: (count: number) => `${count} ${count === 1 ? "line" : "lines"}`,
+		skillHome: "home",
+		skillProject: "project",
+		skillAsFile: "File",
+		skillAsText: "Text",
 		tokens: (count: string) => `${count} tokens`,
 		openFile: (name: string) => `Open ${name}`,
 		calls: (count: number) => `${count} ${count === 1 ? "call" : "calls"}`,
@@ -74,6 +81,7 @@ export const messages = transcriptPlugin.messages({
 		anAgent: "Agent",
 		coordinator: "coordinator",
 		thread: "thread",
+		sideChat: "side chat",
 		runWorking: "Working",
 		runWorked: "Worked",
 		count: counting({
@@ -100,6 +108,7 @@ export const messages = transcriptPlugin.messages({
 			script: "Scripting",
 			update: "Updating",
 			tool: "Calling",
+			writing: "Writing",
 		}),
 		runMore: (count: number) => `+${count} more`,
 		runSteps: (count: number) => `${count} steps`,
@@ -118,6 +127,9 @@ export const messages = transcriptPlugin.messages({
 		tool_interrupted: "unterbrochen",
 		tool_cancelled: "abgebrochen",
 		toolTimeout: "Zeit abgelaufen",
+		timeLeft: (time: string) => `noch ${time}`,
+		timeLimit: (time: string) => `Endet spätestens nach ${time}`,
+		runsNow: "läuft gerade",
 		toolOutput: "Ausgabe",
 		toolError: "Fehler",
 		toolNoOutput: "keine Ausgabe",
@@ -127,6 +139,10 @@ export const messages = transcriptPlugin.messages({
 		added: "hinzugefügt",
 		removed: "entfernt",
 		lines: (count: number) => `${count} ${count === 1 ? "Zeile" : "Zeilen"}`,
+		skillHome: "Home",
+		skillProject: "Projekt",
+		skillAsFile: "Datei",
+		skillAsText: "Text",
 		tokens: (count: string) => `${count} Tokens`,
 		openFile: (name: string) => `${name} öffnen`,
 		calls: (count: number) => `${count} ${count === 1 ? "Aufruf" : "Aufrufe"}`,
@@ -172,6 +188,7 @@ export const messages = transcriptPlugin.messages({
 		anAgent: "Agent",
 		coordinator: "Koordinator",
 		thread: "Thread",
+		sideChat: "Nebenchat",
 		runWorking: "Arbeitet",
 		runWorked: "Gearbeitet",
 		count: counting({
@@ -197,6 +214,7 @@ export const messages = transcriptPlugin.messages({
 			script: "Skriptet",
 			update: "Berichtet",
 			tool: "Ruft auf",
+			writing: "Schreibt",
 		}),
 		runMore: (count: number) => `+${count} weitere`,
 		runSteps: (count: number) => `${count} Schritte`,

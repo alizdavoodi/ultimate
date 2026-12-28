@@ -10,6 +10,7 @@ import { type Check, type Limit, Plans } from "./contract.ts";
 import type { BarItemProps } from "./contract.web.ts";
 import { Item } from "./item.tsx";
 import { messages } from "./messages.ts";
+import { paceOf } from "./pace.ts";
 
 const USAGE = ["usage", "cli"] as const;
 const PLANS = ["plans"] as const;
@@ -114,6 +115,7 @@ export function Limits({ project }: BarItemProps) {
 									{each.tone === "reset" || each.resetsAt === 0 ? null : (
 										<div>{t("resetsIn", each.resetsAt, each.resetsAt - now)}</div>
 									)}
+									<Pace at={plan.at} limit={each} now={now} />
 								</div>
 							))}
 							{plan.check === "told" ? null : <div>{t(plan.check === "closed" ? "closed" : "notRenewed")}</div>}
@@ -176,6 +178,18 @@ function Said({ limit: { tone, share, full } }: { readonly limit: Standing }) {
 	);
 }
 
+/** Whether it lasts until its reset at this pace; nothing when that can't be told. */
+function Pace({ limit, at, now }: { readonly limit: Limit & Standing; readonly at: number; readonly now: number }) {
+	const { t } = useMessages(messages);
+	const pace = limit.tone === "reset" || limit.full || now - at > STALE ? undefined : paceOf(limit, at, now);
+	if (pace === undefined) return null;
+	return (
+		<div data-pace={pace === "lasts" ? "lasts" : "runs-out"}>
+			{pace === "lasts" ? t("lasts") : t("runsOut", pace, now)}
+		</div>
+	);
+}
+
 function Gauge({ share }: { readonly share: number }) {
 	return (
 		<span aria-hidden="true" className={styles.gauge}>
@@ -185,7 +199,7 @@ function Gauge({ share }: { readonly share: number }) {
 }
 
 /** "3 minutes ago". */
-function ago(ms: number, locale: string | undefined): string {
+export function ago(ms: number, locale: string | undefined): string {
 	const minutes = Math.max(0, Math.floor(ms / MINUTE));
 	const [count, unit] =
 		minutes < 60
@@ -197,7 +211,7 @@ function ago(ms: number, locale: string | undefined): string {
 }
 
 /** The time, again each minute. */
-function useNow(): number {
+export function useNow(): number {
 	const [now, setNow] = useState(Date.now);
 	useEffect(() => {
 		const timer = setInterval(() => setNow(Date.now()), MINUTE);

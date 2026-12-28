@@ -2,6 +2,7 @@
 // it: no paths, and nothing of a landing whose branch is closed to somebody.
 import { unnamedLanding } from "../branches/contract.ts";
 import type { Landed } from "./checkout.ts";
+import type { ObjectFailure } from "./objects.ts";
 
 /** What a load waits for, as the end of "Waits for". */
 export const WAITS = {
@@ -10,7 +11,6 @@ export const WAITS = {
 	branch: "the target branch to be checked out again in the repository's folder",
 	uncommitted: "uncommitted changes in the checkout to be committed or undone",
 	elsewhere: "other plugins of this Pi that were edited, failed to build or lack their packages",
-	busy: "what is being started, landed or tested to end, an hour at most",
 	packages: "its npm packages, which could not be installed: tried again with the next commit or start of the Pi",
 	copy: "a copy of the stored data, which failed: tried again every minute",
 	rest: "the load under way to reach every plugin and session; else it is repeated by itself after 3 minutes",
@@ -30,19 +30,27 @@ function namesOf(all: readonly Landed[], target: string): string {
 	return named.join("; ");
 }
 
-/** The line on what landed on `target`: `waiting` for `why`, and `failed` because `plugins` fail to load. None: all runs. */
+/**
+ * The line on what landed on `target`: `waiting` for `why`, and `failed` because `plugins` fail to load or don't answer,
+ * or have `objects` that failed to start. None: all runs.
+ */
 export function waitingLines(
 	target: string,
 	waiting: readonly Landed[],
 	why: string,
 	failed: readonly Landed[],
 	plugins: readonly string[],
+	objects: readonly ObjectFailure[] = [],
 ): string[] {
 	const said: string[] = [];
 	if (waiting.length > 0) said.push(`Landed but not loaded yet: ${namesOf(waiting, target)}. Waits for ${why}.`);
 	if (failed.length > 0)
 		said.push(
-			`Landed but not running: ${namesOf(failed, target)}. To repair, as they fail to load: ${plugins.join(", ")}.`,
+			`Landed but not running: ${namesOf(failed, target)}. To repair, as they fail to load or do not answer: ${plugins.join(", ")}.`,
+		);
+	if (objects.length > 0)
+		said.push(
+			`Loaded but failing to start, so that what uses them fails: ${objects.map(({ object, where, error }) => `${object} (${where === "server" ? "on the server" : "in sessions"}: ${error.slice(0, 200)})`).join("; ")}. Have it repaired.`,
 		);
 	return said.length === 0 ? [] : [said.join(" ")];
 }
