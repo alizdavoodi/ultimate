@@ -39,6 +39,11 @@ there and logged in, and how many models it lists, before any provider exists.
   folder in the system's temp folder and is removed after. The command keeps its usual logs in `~/.claude` and `~/.cache`.
 - **A session on another machine** works: its tools run there, the command here.
 - **Prompt cache:** Claude Code's entries last an hour, so "Keep cache warm" doesn't apply and isn't offered.
+- **Thinking & effort:** On models with per-message effort, the relay applies your chosen thinking level without
+  changing the cached prompt prefix or restarting warm processes. Changing the level mid-tool-loop takes effect on the
+  next user message with new input (Anthropic's per-message effort rule). Models that report `supportsThinkingOff: false`
+  do not offer "Off". Note: because earlier versions silently ran at `medium`, choosing `high`, `xhigh`, or `max` will
+  now genuinely use more thinking tokens, latency, and plan budget.
 
 ## Usage
 

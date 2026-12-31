@@ -88,6 +88,9 @@ export class AnthropicCapture {
       case "message_delta":
         if (this.message) {
           Object.assign(this.message, event.delta);
+          if (Array.isArray(event.input_transformations)) {
+            this.message.input_transformations = copy(event.input_transformations);
+          }
           if (event.usage) this.message.usage = { ...this.message.usage, ...event.usage } as NativeMessage["usage"];
         }
         break;
@@ -144,6 +147,9 @@ function isTransportError(error: unknown): boolean {
   return TRANSPORT_ERROR_CODES.has(code) || code.startsWith("ERR_SSL_") || /socket hang up|SSL routines/u.test(String(error));
 }
 
+export type RequestTransformResult = Buffer | { body: Buffer; addBetas?: readonly string[] };
+export type RequestTransform = (body: Buffer, incomingBetas: readonly string[]) => RequestTransformResult;
+
 export class TurnRelay {
   /** The waits before each retry of a request that failed in transport before Claude Code got a byte of the response. */
   static transportRetryDelaysMs = [250, 1_000, 2_000];
@@ -157,7 +163,6 @@ export class TurnRelay {
   /** The upstream request failed before Anthropic sent a response status. */
   upstreamFailed = false;
   errorBody = Buffer.alloc(0);
-  originalRequestBody?: Buffer;
   requestBody?: Buffer;
 
   private readonly upstream: URL;
@@ -169,7 +174,7 @@ export class TurnRelay {
   private closed = false;
   private baseUrl?: string;
   /** A request gets the one that was set when it came in, not when its body was read. */
-  transformRequest?: (body: Buffer) => Buffer;
+  transformRequest?: RequestTransform;
   private requestBetas: string[] = [];
 
   private readonly timeoutMs: number;
@@ -178,7 +183,7 @@ export class TurnRelay {
     upstream = "https://api.anthropic.com",
     timeoutMs = 180_000,
     onEvent?: (event: AnthropicStreamEvent) => void,
-    transformRequest?: (body: Buffer) => Buffer,
+    transformRequest?: RequestTransform,
     requestBetas: string[] = [],
   ) {
     this.timeoutMs = timeoutMs;
@@ -205,7 +210,7 @@ export class TurnRelay {
   /** Arm the persistent relay for one new Claude turn. */
   beginTurn(
     onEvent?: (event: AnthropicStreamEvent) => void,
-    transformRequest?: (body: Buffer) => Buffer,
+    transformRequest?: RequestTransform,
     requestBetas: string[] = [],
   ): void {
     if (this.closed) throw new Error("Claude Code turn relay is closed");
@@ -218,7 +223,6 @@ export class TurnRelay {
     this.failure = undefined;
     this.upstreamFailed = false;
     this.errorBody = Buffer.alloc(0);
-    this.originalRequestBody = undefined;
     this.requestBody = undefined;
     this.transformRequest = transformRequest;
     this.requestBetas = requestBetas;
@@ -302,9 +306,25 @@ export class TurnRelay {
 
     let upstreamRequest: http.ClientRequest | undefined;
     try {
+      const existingBetaHeader = Array.isArray(request.headers["anthropic-beta"])
+        ? request.headers["anthropic-beta"].join(",")
+        : String(request.headers["anthropic-beta"] ?? "");
+      const incomingBetas = existingBetaHeader
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean);
+
       let body = await this.readBody(request);
-      this.originalRequestBody = Buffer.from(body);
-      if (transform) body = transform(body);
+      let addedBetas: readonly string[] = [];
+      if (transform) {
+        const transformed = transform(body, incomingBetas);
+        if (Buffer.isBuffer(transformed)) {
+          body = transformed;
+        } else {
+          body = transformed.body;
+          addedBetas = transformed.addBetas ?? [];
+        }
+      }
       this.requestBody = Buffer.from(body);
       if (this.cancelled) return;
 
@@ -314,15 +334,9 @@ export class TurnRelay {
       }
       headers["accept-encoding"] = "identity";
       headers["content-length"] = body.length;
-      if (this.requestBetas.length > 0) {
-        const existing = Array.isArray(headers["anthropic-beta"])
-          ? headers["anthropic-beta"].join(",")
-          : String(headers["anthropic-beta"] ?? "");
+      if (this.requestBetas.length > 0 || addedBetas.length > 0) {
         headers["anthropic-beta"] = [
-          ...new Set([
-            ...existing.split(",").map((value) => value.trim()).filter(Boolean),
-            ...this.requestBetas,
-          ]),
+          ...new Set([...incomingBetas, ...this.requestBetas, ...addedBetas]),
         ].join(",");
       }
 

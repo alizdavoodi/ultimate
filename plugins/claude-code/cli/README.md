@@ -38,3 +38,13 @@ Each has a test. All are worth sending to the original.
 - A tool named without its prefix is replayed under the name it was offered by; its arguments show while they stream in.
 - Never more than four cache marks, also inside tool results.
 - A model newer than pi-ai's list has its family's limits, prices and abilities; one that pi-ai dropped has not.
+- Reasoning effort is owned by the turn relay rather than `CLAUDE_CODE_EXTRA_BODY` alone: Claude Code injects its own
+  `output_config: { effort: "medium" }` on the leading environment system message, which outranks top-level effort. On
+  marker-capable routes, top-level effort stays fixed at the model's lowest supported level (preserving the prompt cache
+  and warm process across level switches), turn 1 rewrites the leading environment effort before snapshotting, and
+  subsequent changes append sparse empty system markers regenerated from each answer's recorded `wireEffort` (so
+  existing `medium` histories stay intact and compaction dropping a transition turn keeps surviving answers' effort).
+  Pure `tool_result` continuations preserve the active effort until the next user message with new input per Anthropic's
+  per-message effort rule, `providerThinkingLevel` reports the measured wire effort, `block_binding` (`drop_block`) +
+  `anthropic_input_transformations` diagnostics protect preserved thinking, and `supportsThinkingOff` is persisted from
+  discovery so models that forbid `thinking: disabled` no longer offer Off.

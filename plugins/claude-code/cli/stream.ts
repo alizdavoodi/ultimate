@@ -18,13 +18,13 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import { describeUsageCreditsRejection, type RateLimitInfo } from "./billing.ts";
 import { runClaudeRequest } from "./claude-cli.ts";
-import { nativeModel, supportsNativeToolChanges } from "./model-catalog.ts";
-import type { AnthropicStreamEvent, NativeContentBlock, NativeMessage, NativeUsage } from "./native-types.ts";
+import { nativeModel, supportsNativeToolChanges, thinkingCapabilities } from "./model-catalog.ts";
+import type { AnthropicStreamEvent, NativeContentBlock, NativeMessage, NativeUsage, WireState } from "./native-types.ts";
 import {
   buildExtraBody,
-  getInitialSystemMessages,
   makeReplayDiagnostic,
   NATIVE_TOOL_CHANGES_BETA,
+  planTurn,
   prepareFrames,
   prepareMessages,
   prepareNativeTranscript,
@@ -209,7 +209,7 @@ class EventTranslator {
   finish(
     message: NativeMessage,
     usage: NativeUsage,
-    initialSystemMessages?: unknown[],
+    wire?: WireState,
   ): void {
     const authoritative = nativeContent(message.content, this.piNames);
     // Replayed under the name the request offers, so the history never shows a bare name working.
@@ -230,8 +230,18 @@ class EventTranslator {
     this.output.errorMessage = mapped.errorMessage;
     this.output.diagnostics = [
       ...(this.output.diagnostics ?? []),
-      makeReplayDiagnostic(message, this.output, initialSystemMessages) as never,
+      makeReplayDiagnostic(message, this.output, wire) as never,
     ];
+    const transformations = message.input_transformations;
+    if (Array.isArray(transformations) && transformations.length > 0) {
+      this.output.diagnostics.push({
+        type: "anthropic_input_transformations",
+        timestamp: Date.now(),
+        details: {
+          transformations: transformations.map(({ type, path, reason }) => ({ type, path, reason })),
+        } as never,
+      });
+    }
   }
 
   private startBlock(nativeIndex: number, native: NativeContentBlock): void {
@@ -363,9 +373,11 @@ export function streamClaudeCode(
     timestamp: Date.now(),
   };
 
+  const capabilities = thinkingCapabilities(model.id);
+
   void (async () => {
     try {
-      const context = { ...sourceContext, messages: prepareMessages(sourceContext.messages, model) };
+      const context = { ...sourceContext, messages: prepareMessages(sourceContext.messages, model, capabilities.resolvedId) };
       const nativeTranscript = prepareNativeTranscript(
         context.messages,
         supportsNativeToolChanges(model.id),
@@ -378,12 +390,12 @@ export function streamClaudeCode(
           : ""
         : getCurrentSystemPrompt(transcript.messages);
       const tools = getCurrentTools(transcript.messages);
-      const frames = prepareFrames(transcript.messages);
-      const initialSystemMessages = getInitialSystemMessages(transcript.messages);
+      const { frames, replay } = prepareFrames(transcript.messages);
+      const thinking = planTurn(model, capabilities, options, replay);
       const preparedTools = prepareTools(tools);
       const extraBody = buildExtraBody(
-        model.id,
         nativeTranscript?.requestTools ?? preparedTools.nativeTools,
+        thinking.plan,
         options,
       );
       const translator = new EventTranslator(model, output, stream, preparedTools.piNames);
@@ -398,21 +410,32 @@ export function streamClaudeCode(
         signal: options?.signal,
         timeoutMs: options?.timeoutMs,
         env: options?.env,
-        initialSystemMessages,
+        replay,
+        thinking,
         nativeSystemInjections: nativeTranscript?.systemInjections,
         betas: nativeTranscript ? [NATIVE_TOOL_CHANGES_BETA] : undefined,
         sessionId: options?.cacheRetention === "none" ? undefined : options?.sessionId,
         onEvent: (event) => translator.event(event),
         onRateLimit: options?.onRateLimit,
       });
-      translator.finish(response.message, response.usage, response.initialSystemMessages);
-      output.providerThinkingLevel = options?.reasoning;
+      translator.finish(response.message, response.usage, response.wire);
+      output.providerThinkingLevel = response.wire?.effective;
       output.diagnostics = [
         ...(output.diagnostics ?? []),
         {
           type: "claude-code.turn-relay",
           timestamp: Date.now(),
-          details: response.relay as never,
+          details: {
+            ...response.relay,
+            ...(response.wire && {
+              effort: {
+                mode: response.wire.mode,
+                ...(thinking.requested !== undefined && { requested: thinking.requested }),
+                ...(response.wire.effective !== undefined && { effective: response.wire.effective }),
+                ...(response.wire.deferred && { deferred: true }),
+              },
+            }),
+          } as never,
         },
         ...(response.rateLimit
           ? [

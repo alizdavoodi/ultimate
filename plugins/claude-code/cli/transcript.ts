@@ -12,8 +12,20 @@ import {
   type Tool,
   type ToolResultMessage,
 } from "@earendil-works/pi-roam/v1/worker";
-import { supportsAdaptiveThinking, supportsDisabledThinking } from "./model-catalog.ts";
-import { isVisibleAnswer, type NativeContentBlock, type NativeFrame, type NativeMessage } from "./native-types.ts";
+import { clampEffort, type ThinkingCapabilities } from "./model-catalog.ts";
+import {
+  isEffort,
+  isVisibleAnswer,
+  lastLeadingEffort,
+  type Effort,
+  type NativeContentBlock,
+  type NativeFrame,
+  type NativeMessage,
+  type ReplayPlan,
+  type ThinkingPlan,
+  type TurnThinking,
+  type WireState,
+} from "./native-types.ts";
 
 export const TOOL_PREFIX = "mcp__pi__";
 export const NATIVE_REPLAY_DIAGNOSTIC = "claude-code.native-assistant.v1";
@@ -42,6 +54,10 @@ interface ReplayCarrier {
   message: NativeMessage;
   projection: AssistantProjection;
   initialSystemMessages?: unknown[];
+  /** Measured effective wire effort of this answer (`null` = no effort control; absent = legacy carrier). */
+  wireEffort?: Effort | null;
+  /** True when this answer was measured with `thinking: { type: "disabled" }`. */
+  wireDisabled?: true;
 }
 
 interface AssistantProjection {
@@ -100,7 +116,11 @@ function wireToolName(name: string): string {
   return `${name.replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 41)}_${digest}`;
 }
 
-export function prepareMessages(messages: Message[], model: Model<any>): Message[] {
+function withoutContextSuffix(model: string): string {
+  return model.replace(/\[1m\]$/u, "");
+}
+
+export function prepareMessages(messages: Message[], model: Model<any>, resolvedId?: string): Message[] {
   const toolCallIds = new Map<string, string>();
   // Some providers count their calls anew in each answer. Claude Code drops a call whose ID the history had before.
   const taken = new Set<string>();
@@ -115,7 +135,18 @@ export function prepareMessages(messages: Message[], model: Model<any>): Message
     }
     if (message.role !== "assistant") return message;
     toolCallIds.clear();
-    if (message.provider === model.provider && message.api === model.api && message.model === model.id) {
+    const driftedDefault =
+      model.id === "default" &&
+      resolvedId !== undefined &&
+      typeof message.responseModel === "string" &&
+      message.responseModel !== "" &&
+      withoutContextSuffix(message.responseModel) !== resolvedId;
+    if (
+      message.provider === model.provider &&
+      message.api === model.api &&
+      message.model === model.id &&
+      !driftedDefault
+    ) {
       return take(message);
     }
     // Reserve original IDs first so a normalized call cannot take a later
@@ -179,14 +210,20 @@ function replayCarrier(message: AssistantMessage): ReplayCarrier | undefined {
   return isReplayCarrier(candidate) ? candidate : undefined;
 }
 
-export function getInitialSystemMessages(messages: Message[]): unknown[] | undefined {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message?.role !== "assistant") continue;
-    const value = replayCarrier(message)?.initialSystemMessages;
-    if (value) return clone(value);
+function trustedCarrier(message: AssistantMessage): ReplayCarrier | undefined {
+  const carrier = replayCarrier(message);
+  return carrier && projectionsEqual(assistantProjection(message), carrier.projection) ? carrier : undefined;
+}
+
+function validateInitialSystemMessages(value: unknown): unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    const record = item as Record<string, unknown>;
+    if (record.role !== "system") return undefined;
+    if (typeof record.content !== "string" && !Array.isArray(record.content)) return undefined;
   }
-  return undefined;
+  return clone(value);
 }
 
 function projectionsEqual(left: AssistantProjection, right: AssistantProjection): boolean {
@@ -266,15 +303,13 @@ function assistantContent(message: AssistantMessage): NativeContentBlock[] {
 }
 
 function nativeAssistantContent(message: AssistantMessage): NativeContentBlock[] {
-  const carrier = replayCarrier(message);
-  if (carrier && projectionsEqual(assistantProjection(message), carrier.projection)) {
-    return clone(carrier.message.content);
-  }
+  const trusted = trustedCarrier(message);
+  if (trusted) return clone(trusted.message.content);
 
   // A changed projection must not restore stale signed thinking. For messages
   // produced by this provider without a carrier (for example an old session),
   // canonical signed blocks are still the best available replay.
-  if (carrier) {
+  if (replayCarrier(message)) {
     return canonicalAssistantContent({
       ...message,
       content: message.content.filter((block) => block.type !== "thinking"),
@@ -283,8 +318,11 @@ function nativeAssistantContent(message: AssistantMessage): NativeContentBlock[]
   return canonicalAssistantContent(message);
 }
 
-export function prepareFrames(messages: Message[]): NativeFrame[] {
+export function prepareFrames(messages: Message[]): { frames: NativeFrame[]; replay: ReplayPlan } {
   const frames: NativeFrame[] = [];
+  const levels: Array<Effort | undefined> = [];
+  let initialSystemMessages: unknown[] | undefined;
+  let lastDisabled = false;
 
   for (const message of messages) {
     if (message.role === "system") continue;
@@ -315,6 +353,32 @@ export function prepareFrames(messages: Message[]): NativeFrame[] {
     }
 
     if (blocks.length === 0) continue;
+    if (role === "assistant" && message.role === "assistant") {
+      const carrier = trustedCarrier(message);
+      if (carrier) {
+        if (carrier.initialSystemMessages !== undefined) {
+          const valid = validateInitialSystemMessages(carrier.initialSystemMessages);
+          if (valid !== undefined) initialSystemMessages = valid;
+        }
+        if (carrier.wireEffort !== undefined) {
+          if (carrier.wireEffort !== null && !isEffort(carrier.wireEffort)) {
+            throw new Error(
+              "Claude Code history contains an invalid saved effort level. Compact the session or start a new one.",
+            );
+          }
+          levels.push(carrier.wireEffort ?? undefined);
+          lastDisabled = carrier.wireDisabled === true;
+        } else {
+          // Legacy carrier written before wireEffort existed: infer its actual effort from its own saved leading block.
+          levels.push(lastLeadingEffort(carrier.initialSystemMessages));
+          lastDisabled = false;
+        }
+      } else {
+        levels.push(undefined);
+        lastDisabled = false;
+      }
+    }
+
     const previous = frames.at(-1);
     if (role === "user" && previous?.type === "user") {
       previous.message.content.push(...blocks);
@@ -331,7 +395,48 @@ export function prepareFrames(messages: Message[]): NativeFrame[] {
   for (let index = 0; index < frames.length - 1; index++) {
     if (frames[index]?.type === "user") frames[index]!.shouldQuery = false;
   }
-  return frames;
+
+  const hasNewInput = (blocks: unknown[]) =>
+    blocks.some(
+      (block) =>
+        !block ||
+        typeof block !== "object" ||
+        Array.isArray(block) ||
+        (block as Record<string, unknown>).type !== "tool_result",
+    );
+
+  const toolsOnly = !hasNewInput(final.message.content);
+  let topLevelOnlyChain = false;
+  if (toolsOnly) {
+    let chainStartAssistant: number | null = null;
+    let seenNewInput = false;
+    let assistantIdx = 0;
+    for (const frame of frames) {
+      if (frame.type === "user") {
+        if (hasNewInput(frame.message.content)) seenNewInput = true;
+      } else {
+        if (seenNewInput) {
+          chainStartAssistant = assistantIdx;
+          seenNewInput = false;
+        }
+        assistantIdx += 1;
+      }
+    }
+    topLevelOnlyChain =
+      chainStartAssistant === null ||
+      (lastLeadingEffort(initialSystemMessages) === undefined &&
+        levels.slice(0, chainStartAssistant + 1).every((level) => level === undefined));
+  }
+  return {
+    frames,
+    replay: {
+      ...(initialSystemMessages !== undefined && { initialSystemMessages }),
+      levels,
+      toolsOnly,
+      ...(topLevelOnlyChain && { topLevelOnlyChain: true }),
+      lastDisabled,
+    },
+  };
 }
 
 function withoutNullVariant(schema: unknown): unknown {
@@ -463,27 +568,156 @@ export function prepareNativeTranscript(
   };
 }
 
+function normalizeRequestedEffort(
+  model: Model<any>,
+  reasoning: NonNullable<SimpleStreamOptions["reasoning"]>,
+  levels?: readonly Effort[],
+): Effort {
+  const mapped = (model.thinkingLevelMap as Record<string, unknown> | undefined)?.[reasoning];
+  let desired: Effort;
+  if (isEffort(mapped)) {
+    desired = mapped;
+  } else if (reasoning === "minimal") {
+    desired = "low";
+  } else if (isEffort(reasoning)) {
+    desired = reasoning;
+  } else {
+    throw new Error(`Unsupported Claude Code thinking level: ${String(reasoning)}`);
+  }
+  return clampEffort(desired, levels);
+}
+
+/** Resolve the desired thinking and effort plan for a request before applying tool-turn deferral. */
+export function resolveThinking(
+  model: Model<any>,
+  capabilities: ThinkingCapabilities,
+  options?: SimpleStreamOptions,
+): { plan: ThinkingPlan; requested?: Effort | "off" } {
+  if (!options?.reasoning) {
+    if (capabilities.disabled) return { plan: { kind: "disabled" }, requested: "off" };
+    if (capabilities.effort) {
+      const lowest = clampEffort("low", capabilities.levels);
+      return {
+        plan: {
+          kind: "effort",
+          target: lowest,
+          base: lowest,
+          adaptive: capabilities.adaptive,
+          markers: capabilities.markers,
+        },
+        requested: lowest,
+      };
+    }
+    return { plan: { kind: "unmanaged", adaptive: capabilities.adaptive } };
+  }
+
+  if (capabilities.effort) {
+    const target = normalizeRequestedEffort(model, options.reasoning, capabilities.levels);
+    const base = clampEffort("low", capabilities.levels);
+    return {
+      plan: {
+        kind: "effort",
+        target,
+        base,
+        adaptive: capabilities.adaptive,
+        markers: capabilities.markers,
+      },
+      requested: target,
+    };
+  }
+
+  const candidate = capabilities.unspecified
+    ? normalizeRequestedEffort(model, options.reasoning, capabilities.levels)
+    : undefined;
+  return {
+    plan: {
+      kind: "unmanaged",
+      adaptive: capabilities.adaptive,
+      ...(candidate !== undefined && { candidate }),
+    },
+    ...(candidate !== undefined && { requested: candidate }),
+  };
+}
+
+/** Plan thinking and effort for a turn, deferring mid-tool-chain changes to the next user turn with new input. */
+export function planTurn(
+  model: Model<any>,
+  capabilities: ThinkingCapabilities,
+  options: SimpleStreamOptions | undefined,
+  replay: ReplayPlan,
+): TurnThinking {
+  const resolved = resolveThinking(model, capabilities, options);
+  if (!replay.toolsOnly) {
+    return { plan: resolved.plan, requested: resolved.requested, deferred: false };
+  }
+
+  // Anthropic's per-message effort starts at a user turn with new input; a turn holding only `tool_result`
+  // blocks does not count as new input, so preserve the in-force effort/mode across tool hops.
+  if (replay.lastDisabled && capabilities.disabled) {
+    const deferred = resolved.requested !== "off" && resolved.requested !== undefined;
+    return { plan: { kind: "disabled" }, requested: resolved.requested, deferred };
+  }
+
+  const previous =
+    replay.levels.at(-1) ??
+    replay.levels.findLast(isEffort) ??
+    lastLeadingEffort(replay.initialSystemMessages);
+
+  if (previous !== undefined) {
+    if (capabilities.effort) {
+      const target = clampEffort(previous, capabilities.levels);
+      const base = clampEffort("low", capabilities.levels);
+      return {
+        plan: {
+          kind: "effort",
+          target,
+          base,
+          adaptive: capabilities.adaptive,
+          markers: capabilities.markers,
+        },
+        requested: resolved.requested,
+        deferred: resolved.requested !== target,
+        ...(replay.topLevelOnlyChain && { topLevelOnly: true }),
+      };
+    }
+    if (capabilities.unspecified && options?.reasoning) {
+      return {
+        plan: { kind: "unmanaged", adaptive: capabilities.adaptive, candidate: previous },
+        requested: resolved.requested,
+        deferred: resolved.requested !== previous,
+        ...(replay.topLevelOnlyChain && { topLevelOnly: true }),
+      };
+    }
+  } else if (
+    resolved.plan.kind === "effort" ||
+    (resolved.plan.kind === "unmanaged" && resolved.plan.candidate !== undefined)
+  ) {
+    // Unknown predecessor on a pure tool-result turn: avoid inventing a mid-tool marker.
+    return { plan: resolved.plan, requested: resolved.requested, deferred: false, topLevelOnly: true };
+  }
+
+  return { plan: resolved.plan, requested: resolved.requested, deferred: false };
+}
+
 export function buildExtraBody(
-  modelId: string,
   nativeTools: Array<Record<string, unknown>>,
+  plan: ThinkingPlan,
   options?: SimpleStreamOptions,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { tools: nativeTools };
   if (options?.maxTokens !== undefined) body.max_tokens = options.maxTokens;
 
-  if (options?.reasoning) {
-    if (supportsAdaptiveThinking(modelId)) body.thinking = { type: "adaptive", display: "summarized" };
-    body.output_config = {
-      effort: options.reasoning === "minimal" ? "low" : options.reasoning,
-    };
-  } else if (!supportsDisabledThinking(modelId)) {
-    // Models such as Opus 5.5 reject `disabled`; use the lowest adaptive effort instead.
-    body.thinking = { type: "adaptive" };
-    body.output_config = { effort: "low" };
-  } else {
+  if (plan.kind === "disabled") {
     body.thinking = { type: "disabled" };
     // Native clear-thinking edits are invalid when thinking is disabled.
     body.context_management = { edits: [] };
+  } else if (plan.kind === "effort") {
+    if (plan.adaptive) body.thinking = { type: "adaptive", display: "summarized" };
+    // Constant base effort keeps launch settings and warm processes stable across effort changes;
+    // the relay sets the actual effort on the outgoing request (marker or top-level).
+    body.output_config = { effort: plan.base };
+  } else if (plan.adaptive) {
+    body.thinking = { type: "adaptive", display: "summarized" };
   }
   return body;
 }
@@ -491,7 +725,7 @@ export function buildExtraBody(
 export function makeReplayDiagnostic(
   message: NativeMessage,
   output: AssistantMessage,
-  initialSystemMessages?: unknown[],
+  wire?: WireState,
 ) {
   return {
     type: NATIVE_REPLAY_DIAGNOSTIC,
@@ -501,7 +735,11 @@ export function makeReplayDiagnostic(
         version: 1,
         message: clone(message),
         projection: assistantProjection(output),
-        ...(initialSystemMessages ? { initialSystemMessages: clone(initialSystemMessages) } : {}),
+        ...(wire !== undefined && {
+          initialSystemMessages: clone(wire.initialSystemMessages),
+          wireEffort: wire.effective ?? null,
+          ...(wire.disabled && { wireDisabled: true as const }),
+        }),
       },
     },
   };

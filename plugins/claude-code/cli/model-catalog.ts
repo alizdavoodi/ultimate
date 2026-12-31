@@ -1,4 +1,5 @@
 import type { Model } from "@earendil-works/pi-roam/v1";
+import { EFFORT_LEVELS, isEffort, type Effort } from "./native-types.ts";
 
 export const PROVIDER_ID = "claude-code";
 export const API_ID = "claude-code-stream-json";
@@ -11,10 +12,27 @@ export interface DiscoveredClaudeModel {
   displayName: string;
   description: string;
   supportsEffort?: boolean;
-  supportedEffortLevels?: Array<"low" | "medium" | "high" | "xhigh" | "max">;
+  supportedEffortLevels?: Effort[];
   supportsAdaptiveThinking?: boolean;
+  supportsThinkingOff?: boolean;
   supportsFastMode?: boolean;
   supportsAutoMode?: boolean;
+}
+
+export interface ThinkingCapabilities {
+  readonly adaptive: boolean;
+  readonly disabled: boolean;
+  readonly effort: boolean;
+  readonly unspecified: boolean;
+  readonly markers: boolean;
+  readonly resolvedId?: string;
+  readonly levels?: readonly Effort[];
+}
+
+interface AnthropicCompatFlags {
+  supportsMidConvoEffort?: boolean;
+  supportsMidConvoToolChanges?: boolean;
+  forceAdaptiveThinking?: boolean;
 }
 
 // pi-ai's Anthropic definitions, given by whoever loaded that provider (`setAnthropicModels`).
@@ -29,8 +47,7 @@ export function setAnthropicModels(models: readonly Model<"anthropic-messages">[
 }
 const NATIVE_ROUTE_BY_ID = new Map<string, string>();
 const NATIVE_TOOL_CHANGES_BY_ID = new Map<string, boolean>();
-const ADAPTIVE_THINKING_BY_ID = new Map<string, boolean>();
-const DISABLED_THINKING_BY_ID = new Map<string, boolean>();
+const THINKING_CAPABILITIES_BY_ID = new Map<string, ThinkingCapabilities>();
 
 const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
   {
@@ -95,9 +112,26 @@ function withoutContextSuffix(model: string): string {
   return model.replace(/\[1m\]$/u, "");
 }
 
-function canonicalModelId(info: DiscoveredClaudeModel): string {
+export function canonicalModelId(info: DiscoveredClaudeModel): string {
   if (info.value === "default") return "default";
   return withoutContextSuffix(info.resolvedModel || ALIASES[withoutContextSuffix(info.value)] || info.value);
+}
+
+function rankOrderedLevels(levels: readonly Effort[] | undefined): readonly Effort[] | undefined {
+  if (!levels?.length) return undefined;
+  const present = new Set(levels.filter(isEffort));
+  const ordered = EFFORT_LEVELS.filter((level) => present.has(level));
+  return ordered.length > 0 ? ordered : undefined;
+}
+
+/** Clamp an effort level to the model's supported list using pi-ai's rank rule (first at or above, else highest below). */
+export function clampEffort(requested: Effort, levels?: readonly Effort[]): Effort {
+  if (!levels || levels.length === 0 || levels.includes(requested)) return requested;
+  const targetRank = EFFORT_LEVELS.indexOf(requested);
+  const atOrAbove = EFFORT_LEVELS.slice(targetRank).find((level) => levels.includes(level));
+  if (atOrAbove) return atOrAbove;
+  const below = EFFORT_LEVELS.slice(0, targetRank).reverse().find((level) => levels.includes(level));
+  return below ?? levels[0]!;
 }
 
 /** The newest model pi-ai knows of `id`'s family (`claude-opus-…`): what a newer one most likely has. */
@@ -115,11 +149,42 @@ function nameOf(id: string): string {
   return family ? `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${version.replace("-", ".")}` : id;
 }
 
+function applyThinkingCapabilities(
+  model: ClaudeCodeModel,
+  info: DiscoveredClaudeModel,
+  caps: ThinkingCapabilities,
+): ClaudeCodeModel {
+  const reasoning = model.reasoning || caps.adaptive || caps.effort;
+  const baseMap = model.thinkingLevelMap ? { ...model.thinkingLevelMap } : undefined;
+  let thinkingLevelMap: Record<string, string | null> | undefined = baseMap ? { ...baseMap } : undefined;
+
+  if (caps.effort && caps.levels) {
+    const map: Record<string, string | null> = thinkingLevelMap ? { ...thinkingLevelMap } : {};
+    for (const level of EFFORT_LEVELS) {
+      map[level] = caps.levels.includes(level) ? level : null;
+    }
+    const baseDisabledMinimal = baseMap?.minimal === null;
+    map.minimal = caps.levels.includes("low") && !baseDisabledMinimal ? "low" : null;
+    thinkingLevelMap = map;
+  }
+
+  if (reasoning) {
+    if (!caps.disabled) {
+      thinkingLevelMap = { ...thinkingLevelMap, off: null };
+    } else if (info.supportsThinkingOff === true && thinkingLevelMap && "off" in thinkingLevelMap) {
+      const { off: _off, ...rest } = thinkingLevelMap;
+      thinkingLevelMap = Object.keys(rest).length > 0 ? rest : undefined;
+    }
+  }
+
+  return {
+    ...model,
+    reasoning,
+    ...(thinkingLevelMap ? { thinkingLevelMap: thinkingLevelMap as ClaudeCodeModel["thinkingLevelMap"] } : {}),
+  };
+}
+
 function fallbackModel(info: DiscoveredClaudeModel, id: string): ClaudeCodeModel {
-  const supported = info.supportedEffortLevels;
-  const thinkingLevelMap = supported?.length
-    ? (Object.fromEntries(supported.map((level) => [level, level])) as ClaudeCodeModel["thinkingLevelMap"])
-    : undefined;
   return {
     id,
     name: `${info.displayName} (Claude Code)`,
@@ -127,7 +192,6 @@ function fallbackModel(info: DiscoveredClaudeModel, id: string): ClaudeCodeModel
     provider: PROVIDER_ID,
     baseUrl: "process://claude-code",
     reasoning: info.supportsAdaptiveThinking === true || info.supportsEffort === true,
-    ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
     input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: /\b1M context\b/iu.test(info.description) ? 1_000_000 : 200_000,
@@ -154,6 +218,32 @@ function fromBuiltin(info: DiscoveredClaudeModel, id: string, builtin: Model<"an
   };
 }
 
+function capabilitiesFromBuiltin(
+  builtin: Model<"anthropic-messages"> | undefined,
+  info?: DiscoveredClaudeModel,
+): ThinkingCapabilities {
+  const compat = builtin?.compat as AnthropicCompatFlags | undefined;
+  const markers = compat?.supportsMidConvoEffort === true;
+  const levels = rankOrderedLevels(info?.supportedEffortLevels);
+  const adaptive = info?.supportsAdaptiveThinking ?? (markers || compat?.forceAdaptiveThinking === true);
+  const unspecified = info === undefined ? true : info.supportsEffort === undefined;
+  const effort = info?.supportsEffort ?? (levels !== undefined || adaptive || markers);
+  // Explicit discovery `supportsThinkingOff` wins; otherwise marker-capable and unknown adaptive models forbid `off`.
+  const disabled =
+    info?.supportsThinkingOff ??
+    (markers ? false : builtin ? builtin.thinkingLevelMap?.off !== null : !adaptive);
+  const resolvedId = info?.resolvedModel ? withoutContextSuffix(info.resolvedModel) : undefined;
+  return {
+    adaptive,
+    disabled,
+    effort,
+    unspecified,
+    markers,
+    ...(resolvedId !== undefined && { resolvedId }),
+    ...(levels !== undefined && { levels }),
+  };
+}
+
 /** Convert a Claude Code catalog row into Pi's built-in Anthropic naming and pricing. */
 export function modelFromDiscovery(info: DiscoveredClaudeModel): ClaudeCodeModel {
   const id = canonicalModelId(info);
@@ -164,16 +254,12 @@ export function modelFromDiscovery(info: DiscoveredClaudeModel): ClaudeCodeModel
   const newest = known ? undefined : newestOfFamily(builtinId);
   const sibling = newest && builtinId.localeCompare(newest.id, "en", { numeric: true }) > 0 ? newest : undefined;
   const builtin = known ?? (sibling && { ...sibling, name: nameOf(builtinId) });
+  const compat = builtin?.compat as AnthropicCompatFlags | undefined;
+  const caps = capabilitiesFromBuiltin(builtin, info);
   NATIVE_ROUTE_BY_ID.set(id, info.value);
-  NATIVE_TOOL_CHANGES_BY_ID.set(id, builtin?.compat?.supportsMidConvoToolChanges === true);
-  ADAPTIVE_THINKING_BY_ID.set(id, info.supportsAdaptiveThinking === true);
-  DISABLED_THINKING_BY_ID.set(
-    id,
-    // Pi marks models that reject `thinking.type: disabled` with `off: null`. Unknown
-    // adaptive models are assumed to be newer and therefore unable to disable thinking.
-    builtin ? builtin.thinkingLevelMap?.off !== null : info.supportsAdaptiveThinking !== true,
-  );
-  return builtin ? fromBuiltin(info, id, builtin) : fallbackModel(info, id);
+  NATIVE_TOOL_CHANGES_BY_ID.set(id, compat?.supportsMidConvoToolChanges === true);
+  THINKING_CAPABILITIES_BY_ID.set(id, caps);
+  return applyThinkingCapabilities(builtin ? fromBuiltin(info, id, builtin) : fallbackModel(info, id), info, caps);
 }
 
 export function nativeModel(model: string): string {
@@ -189,19 +275,25 @@ function canonicalRoute(model: string): string {
   return ALIASES[withoutSuffix] ?? withoutSuffix;
 }
 
+/** Snapshot of thinking and effort capabilities for `model`, safe to hold across awaits. */
+export function thinkingCapabilities(model: string): ThinkingCapabilities {
+  const canonical = canonicalRoute(model);
+  const direct = THINKING_CAPABILITIES_BY_ID.get(model) ?? THINKING_CAPABILITIES_BY_ID.get(canonical);
+  if (direct) return { ...direct, ...(direct.levels && { levels: [...direct.levels] }) };
+  const builtin = BUILTIN_ANTHROPIC_MODELS[canonical];
+  if (builtin) return capabilitiesFromBuiltin(builtin);
+  // Unknown model without discovery metadata: assume adaptive + effort without claiming marker support.
+  return { adaptive: true, disabled: false, effort: true, unspecified: true, markers: false };
+}
+
 /** Whether Claude Code reports adaptive thinking for this model. Unknown models are assumed to support it. */
 export function supportsAdaptiveThinking(model: string): boolean {
-  const canonical = canonicalRoute(model);
-  return ADAPTIVE_THINKING_BY_ID.get(model) ?? ADAPTIVE_THINKING_BY_ID.get(canonical) ?? true;
+  return thinkingCapabilities(model).adaptive;
 }
 
 /** Whether the API accepts `thinking: { type: "disabled" }` for this model. */
 export function supportsDisabledThinking(model: string): boolean {
-  const canonical = canonicalRoute(model);
-  const known = DISABLED_THINKING_BY_ID.get(model) ?? DISABLED_THINKING_BY_ID.get(canonical);
-  if (known !== undefined) return known;
-  const builtin = BUILTIN_ANTHROPIC_MODELS[canonical];
-  return builtin ? builtin.thinkingLevelMap?.off !== null : !supportsAdaptiveThinking(model);
+  return thinkingCapabilities(model).disabled;
 }
 
 /** Whether Anthropic currently accepts native mid-conversation tool blocks for this route. */

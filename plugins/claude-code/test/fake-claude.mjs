@@ -32,6 +32,7 @@ const EFFORT = {
 	supportsEffort: true,
 	supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
 	supportsAdaptiveThinking: true,
+	supportsThinkingOff: false,
 };
 const MODELS = [
 	{
@@ -229,14 +230,41 @@ function relayedHistory() {
 	return asSent(loses ? history.toSpliced(answer, 1) : history);
 }
 
+/** Adds Claude Code's leading environment message (with its own per-message effort) when `FAKE_CLAUDE_EFFORT` is set. */
+function withEnvironment(messages) {
+	const effort = process.env.FAKE_CLAUDE_EFFORT;
+	if (!effort || effort === "none" || messages.length === 0) return messages;
+	const environment = {
+		role: "system",
+		content: [
+			{
+				type: "text",
+				text: "# Environment\nToday's date is 2026-12-31.",
+				cache_control: { type: "ephemeral", ttl: "1h" },
+			},
+		],
+		...(effort !== "omit" && { output_config: { effort } }),
+	};
+	return [messages[0], environment, ...messages.slice(1)];
+}
+
 /** Sends the turn to `ANTHROPIC_BASE_URL`, the plugin's relay, as the command does, and answers what came back. `early` does so for each message of the history too, as an old command did. */
 async function relayed() {
 	const settings = JSON.parse(readFileSync(flag("--settings"), "utf8"));
+	const headers = { "content-type": "application/json" };
+	if (
+		process.env.FAKE_CLAUDE_EFFORT &&
+		process.env.FAKE_CLAUDE_EFFORT !== "none" &&
+		process.env.FAKE_CLAUDE_EFFORT !== "omit"
+	) {
+		headers["anthropic-beta"] = "claude-code-20250219,per-turn-control-2026-07-01";
+	}
 	const response = await fetch(`${process.env.ANTHROPIC_BASE_URL}/v1/messages`, {
 		method: "POST",
+		headers,
 		body: JSON.stringify({
 			system: [{ type: "text", text: readFileSync(flag("--system-prompt-file"), "utf8") }],
-			messages: relayedHistory(),
+			messages: withEnvironment(relayedHistory()),
 			...JSON.parse(settings.env.CLAUDE_CODE_EXTRA_BODY),
 		}),
 	});

@@ -55,7 +55,7 @@ import { ShellVariableFollowers } from "@earendil-works/pi-roam/v1/server/shell-
 import { settled } from "../shared/errors.ts";
 import { usageCreditsAllowed } from "./cli/billing.ts";
 import { captureProcess, conflictingEnvironment, discoverClaudeModels, getClaudeStatus } from "./cli/claude-cli.ts";
-import { type DiscoveredClaudeModel, modelFromDiscovery } from "./cli/model-catalog.ts";
+import { canonicalModelId, type DiscoveredClaudeModel, modelFromDiscovery } from "./cli/model-catalog.ts";
 import { ClaudeMachine, ClaudeModels, CliStatus, UsageReading } from "./contract.ts";
 import { sweepRunFolders } from "./folders.ts";
 import { messages } from "./messages.ts";
@@ -79,6 +79,7 @@ const Discovered = obj({
 	supportsEffort: opt(bool()),
 	supportedEffortLevels: opt(arr(oneOf("low", "medium", "high", "xhigh", "max"))),
 	supportsAdaptiveThinking: opt(bool()),
+	supportsThinkingOff: opt(bool()),
 });
 
 const FoundNow = obj({
@@ -91,8 +92,8 @@ const FoundNow = obj({
 });
 
 /** What the last checks found, kept so that a restarted server offers the same models at once. */
-const Found = claudePlugin.document("found", {
-	version: 1,
+export const Found = claudePlugin.document("found", {
+	version: 2, // discovered whether thinking can be disabled
 	schema: FoundNow,
 	initial: () => ({
 		status: { state: "checking" as const, plan: "", variables: [] },
@@ -100,6 +101,7 @@ const Found = claudePlugin.document("found", {
 		at: epochOf(0),
 		env: {},
 	}),
+	migrate: (old) => old as Static<typeof FoundNow>,
 	persist: true,
 	checkpointWhen: () => true,
 });
@@ -183,6 +185,7 @@ const kept = (row: DiscoveredClaudeModel): Static<typeof Discovered> => ({
 	...(row.supportsEffort !== undefined && { supportsEffort: row.supportsEffort }),
 	...(row.supportedEffortLevels !== undefined && { supportedEffortLevels: row.supportedEffortLevels }),
 	...(row.supportsAdaptiveThinking !== undefined && { supportsAdaptiveThinking: row.supportsAdaptiveThinking }),
+	...(row.supportsThinkingOff !== undefined && { supportsThinkingOff: row.supportsThinkingOff }),
 });
 
 /**
@@ -193,8 +196,8 @@ const kept = (row: DiscoveredClaudeModel): Static<typeof Discovered> => ({
 function offered({ models }: Static<typeof FoundNow>) {
 	const byId = new Map<string, Model<Api>>();
 	for (const row of models.toSorted((a, b) => Number(a.value.endsWith("[1m]")) - Number(b.value.endsWith("[1m]")))) {
-		const model = modelFromDiscovery(row);
-		if (!byId.has(model.id)) byId.set(model.id, withRow(model, row));
+		const id = canonicalModelId(row);
+		if (!byId.has(id)) byId.set(id, withRow(modelFromDiscovery(row), row));
 	}
 	return [...byId.values()];
 }

@@ -12,13 +12,20 @@ import { usageCreditsAllowed, usageCreditsChargeError, type RateLimitInfo } from
 import { envFlagEnabled } from "./env.ts";
 import type { DiscoveredClaudeModel } from "./model-catalog.ts";
 import {
+  isEffort,
   isVisibleAnswer,
+  lastLeadingEffort,
   type AnthropicStreamEvent,
+  type Effort,
   type NativeFrame,
   type NativeMessage,
   type NativeOutputEvent,
   type NativeResult,
   type NativeUsage,
+  type ReplayPlan,
+  type ThinkingPlan,
+  type TurnThinking,
+  type WireState,
 } from "./native-types.ts";
 import type { NativeSystemInjection, ToolManifestEntry } from "./transcript.ts";
 
@@ -60,8 +67,10 @@ export interface RunClaudeInput {
   timeoutMs?: number;
   env?: Record<string, string | undefined>;
   upstreamUrl?: string;
-  /** Native system messages Claude Code injected immediately after that user message. */
-  initialSystemMessages?: unknown[];
+  /** Replay metadata derived from Pi's canonical transcript (relay-only, excluded from launch fingerprint). */
+  replay?: ReplayPlan;
+  /** Thinking and effort plan for this turn (relay-only, excluded from launch fingerprint). */
+  thinking?: TurnThinking;
   /** Pi system/tool deltas to restore at their historical assistant boundaries. */
   nativeSystemInjections?: NativeSystemInjection[];
   /** Beta features appended to Claude Code's own request header by the turn relay. */
@@ -85,7 +94,8 @@ export interface RunClaudeOutput {
     /** Why the request's messages were built from Pi's history alone: Claude Code's own didn't line up with it. */
     rebuilt?: string;
   };
-  initialSystemMessages?: unknown[];
+  /** Measured wire state for this turn when forwarded through the turn relay. */
+  wire?: WireState;
   /** Latest plan-limit status Claude Code reported for this turn. */
   rateLimit?: RateLimitInfo;
 }
@@ -309,15 +319,26 @@ async function readyClaudeCommand(
   return status.command;
 }
 
-function isDiscoveredModel(value: unknown): value is DiscoveredClaudeModel {
-  if (!value || typeof value !== "object") return false;
-  const model = value as Partial<DiscoveredClaudeModel>;
-  return (
-    typeof model.value === "string" &&
-    typeof model.displayName === "string" &&
-    typeof model.description === "string" &&
-    (model.resolvedModel === undefined || typeof model.resolvedModel === "string")
-  );
+function normalizeDiscoveredModel(value: unknown): DiscoveredClaudeModel | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.value !== "string" || typeof raw.displayName !== "string" || typeof raw.description !== "string") {
+    return undefined;
+  }
+  if (raw.resolvedModel !== undefined && typeof raw.resolvedModel !== "string") return undefined;
+  const levels = Array.isArray(raw.supportedEffortLevels) ? raw.supportedEffortLevels.filter(isEffort) : undefined;
+  return {
+    value: raw.value,
+    displayName: raw.displayName,
+    description: raw.description,
+    ...(typeof raw.resolvedModel === "string" && { resolvedModel: raw.resolvedModel }),
+    ...(typeof raw.supportsEffort === "boolean" && { supportsEffort: raw.supportsEffort }),
+    ...(levels && levels.length > 0 && { supportedEffortLevels: levels }),
+    ...(typeof raw.supportsAdaptiveThinking === "boolean" && { supportsAdaptiveThinking: raw.supportsAdaptiveThinking }),
+    ...(typeof raw.supportsThinkingOff === "boolean" && { supportsThinkingOff: raw.supportsThinkingOff }),
+    ...(typeof raw.supportsFastMode === "boolean" && { supportsFastMode: raw.supportsFastMode }),
+    ...(typeof raw.supportsAutoMode === "boolean" && { supportsAutoMode: raw.supportsAutoMode }),
+  };
 }
 
 /** Ask the installed Claude Code process for the account's selectable model catalog. */
@@ -397,7 +418,11 @@ export async function discoverClaudeModels(
       const envelope = event.response as Record<string, unknown> | undefined;
       if (envelope?.request_id !== requestId || envelope.subtype !== "success") continue;
       const response = envelope.response as Record<string, unknown> | undefined;
-      if (Array.isArray(response?.models)) models = response.models.filter(isDiscoveredModel);
+      if (Array.isArray(response?.models)) {
+        models = response.models
+          .map(normalizeDiscoveredModel)
+          .filter((model): model is DiscoveredClaudeModel => model !== undefined);
+      }
     }
     const exitCode = await childExit(child);
     signal?.throwIfAborted();
@@ -599,7 +624,8 @@ function processEnvironment(
   if (conflicts.length) {
     throw new Error(`Claude Code subscription provider refuses conflicting auth/backend overrides: ${conflicts.join(", ")}`);
   }
-  delete env.CLAUDE_CODE_EXTRA_BODY;
+  deleteEnvKey(env, "CLAUDE_CODE_EXTRA_BODY");
+  deleteEnvKey(env, "CLAUDE_CODE_EFFORT_LEVEL");
   Object.assign(env, {
     CLAUDE_CODE_ENTRYPOINT: "pi-agent",
     ENABLE_TOOL_SEARCH: "false",
@@ -687,35 +713,105 @@ function withoutCacheControl(value: unknown): unknown {
   return output;
 }
 
-interface NativeRequestMessage {
-  role?: string;
-  content?: unknown;
-}
+const CLI_PER_TURN_CONTROL_BETA = "per-turn-control-2026-07-01";
+const PUBLIC_EFFORT_MARKERS_BETA = "mid-conversation-output-config-2026-07-01";
+const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+const MAX_CACHE_BREAKPOINTS = 4;
 
-function requestMessages(body: Buffer | undefined): NativeRequestMessage[] | undefined {
-  if (!body) return undefined;
-  try {
-    const payload = JSON.parse(body.toString("utf8")) as { messages?: unknown };
-    return Array.isArray(payload.messages) ? (payload.messages as NativeRequestMessage[]) : undefined;
-  } catch {
-    return undefined;
+function deleteEnvKey(env: Record<string, string>, name: string): void {
+  if (process.platform !== "win32") {
+    delete env[name];
+    return;
+  }
+  const target = name.toLowerCase();
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === target) delete env[key];
   }
 }
 
-function deriveInitialSystemMessages(body: Buffer | undefined): unknown[] | undefined {
-  const messages = requestMessages(body);
-  if (messages?.[0]?.role !== "user") return undefined;
-  let end = 1;
-  while (messages[end]?.role === "system") end += 1;
-  const systems = messages.slice(1, end);
+interface NativeRequestMessage {
+  role?: string;
+  content?: unknown;
+  output_config?: unknown;
+}
 
-  // A replayed history from an older carrier has the date reminder at the
-  // moving tail rather than in the initial environment reminder. Snapshot it
-  // beside the environment so the next request has a stable prefix.
-  let trailingStart = messages.length;
-  while (trailingStart > end && messages[trailingStart - 1]?.role === "system") trailingStart -= 1;
-  if (trailingStart < messages.length) systems.push(...messages.slice(trailingStart));
-  return systems.length ? structuredClone(systems) : undefined;
+interface AnthropicRequestPayload {
+  messages?: NativeRequestMessage[];
+  system?: unknown;
+  tools?: unknown;
+  cache_control?: unknown;
+  thinking?: Record<string, unknown>;
+  output_config?: Record<string, unknown>;
+  context_management?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+function readConfigEffort(config: unknown, where: string): Effort | undefined {
+  if (config === undefined) return undefined;
+  if (!isBlock(config)) throw new Error(`Claude Code request has a non-object output_config in ${where}`);
+  if (!("effort" in config) || config.effort === undefined) return undefined;
+  if (!isEffort(config.effort)) {
+    throw new Error(
+      `Claude Code request has an unrecognized effort control in ${where}. Compact the session or start a new one.`,
+    );
+  }
+  return config.effort;
+}
+
+function stripEffortFromRecord(target: { output_config?: unknown }): boolean {
+  if (!isBlock(target.output_config) || !("effort" in target.output_config)) return false;
+  const { effort: _effort, ...rest } = target.output_config;
+  if (Object.keys(rest).length === 0) delete target.output_config;
+  else target.output_config = rest;
+  return true;
+}
+
+function isEmptyMessageContent(content: unknown): boolean {
+  if (typeof content === "string") return content.length === 0;
+  return Array.isArray(content) && content.length === 0;
+}
+
+function stripEffortFromMessage(message: NativeRequestMessage): NativeRequestMessage[] {
+  const removed = stripEffortFromRecord(message);
+  if (removed && message.role === "system" && message.output_config === undefined && isEmptyMessageContent(message.content)) {
+    return [];
+  }
+  return [message];
+}
+
+function hasNewUserInput(message: NativeRequestMessage | undefined): boolean {
+  if (message?.role !== "user") return false;
+  if (typeof message.content === "string") return true;
+  if (!Array.isArray(message.content)) return false;
+  return message.content.some((block) => !isBlock(block) || block.type !== "tool_result");
+}
+
+/**
+ * Compute the effective effort of an outgoing Anthropic Messages payload using Anthropic's documented rule:
+ * a per-message system effort takes effect at a user turn with new input (or immediately after one).
+ */
+export function foldEffectiveEffort(payload: AnthropicRequestPayload): Effort | undefined {
+  const topLevel = readConfigEffort(payload.output_config, "top-level output_config");
+  let marked = topLevel;
+  let inForce = topLevel;
+  let afterNewInput = false;
+
+  for (const [index, message] of (payload.messages ?? []).entries()) {
+    if (message.role === "system") {
+      const effort = readConfigEffort(message.output_config, `messages[${index}]`);
+      if (effort !== undefined) {
+        marked = effort;
+        if (afterNewInput) inForce = marked;
+      }
+    } else {
+      if (readConfigEffort(message.output_config, `messages[${index}]`) !== undefined) {
+        throw new Error(`Claude Code request has output_config.effort on non-system messages[${index}]`);
+      }
+      afterNewInput = hasNewUserInput(message);
+      if (afterNewInput) inForce = marked;
+    }
+  }
+  return inForce;
 }
 
 function contentText(content: unknown): string {
@@ -749,49 +845,83 @@ function setCacheBreakpoint(message: NativeRequestMessage): void {
   (last as Record<string, unknown>).cache_control = { type: "ephemeral", ttl: "1h" };
 }
 
-function setReplayCacheBreakpoints(messages: NativeRequestMessage[]): void {
-  // This function owns the conversation breakpoints. Claude Code marks its newest
-  // user message; when a system message follows it (Pi's mid-session prompt update,
-  // a tool change), keeping that marker next to the final and previous-query ones
-  // made five markers and a 400 ("A maximum of 4 blocks with cache_control").
-  // The same goes for Claude Code's own marked system tail (date reminder) once Pi's
-  // system history follows it. Only the environment message (index 1) keeps its marker.
-  messages.forEach((message, index) => {
-    const environment = message.role === "system" && index === 1 && index < messages.length - 1;
-    if (environment || !Array.isArray(message.content)) return;
-    // Block level only: a cache_control key inside a tool call's input is the model's own data.
-    for (const block of message.content) {
-      if (!block || typeof block !== "object") continue;
-      const own = block as Record<string, unknown>;
-      delete own.cache_control;
-      if (own.type === "tool_result") own.content = withoutCacheControl(own.content);
+function countFixedCacheBreakpoints(payload: AnthropicRequestPayload): number {
+  let count = payload.cache_control !== undefined ? 1 : 0;
+  if (Array.isArray(payload.system)) {
+    for (const block of payload.system) if (isBlock(block) && block.cache_control !== undefined) count += 1;
+  }
+  if (Array.isArray(payload.tools)) {
+    for (const tool of payload.tools) if (isBlock(tool) && tool.cache_control !== undefined) count += 1;
+  }
+  return count;
+}
+
+function clearMessageCacheControl(message: NativeRequestMessage): void {
+  if (!Array.isArray(message.content)) return;
+  // Block level only: a cache_control key inside a tool call's input is the model's own data.
+  for (const block of message.content) {
+    if (!isBlock(block)) continue;
+    delete block.cache_control;
+    if (block.type === "tool_result") block.content = withoutCacheControl(block.content);
+  }
+}
+
+function setReplayCacheBreakpoints(
+  payload: AnthropicRequestPayload,
+  environmentMessage?: NativeRequestMessage,
+): void {
+  const messages = payload.messages ?? [];
+  // This function owns the conversation breakpoints. Only the real leading environment message keeps
+  // its marker (normalized to at most one block) until a prior queried user takes that slot.
+  for (const message of messages) {
+    if (message === environmentMessage && Array.isArray(message.content)) {
+      const marked = message.content.findLastIndex((block) => isBlock(block) && block.cache_control !== undefined);
+      message.content.forEach((block, idx) => {
+        if (isBlock(block) && idx !== marked) delete block.cache_control;
+      });
+      continue;
     }
-  });
+    clearMessageCacheControl(message);
+  }
+
+  const fixed = countFixedCacheBreakpoints(payload);
+  if (fixed > MAX_CACHE_BREAKPOINTS) {
+    throw new Error(`Claude Code request exceeds Anthropic's ${MAX_CACHE_BREAKPOINTS} cache breakpoints (${fixed} fixed)`);
+  }
+  const budget = MAX_CACHE_BREAKPOINTS - fixed;
+
   const userIndexes = messages
     .map((message, index) => (message.role === "user" ? index : -1))
     .filter((index) => index >= 0);
+  const finalIndex = messages.findLastIndex((message) => message.role !== "system");
+
+  if (budget <= 0) {
+    if (environmentMessage) clearMessageCacheControl(environmentMessage);
+    return;
+  }
+
+  if (budget === 1) {
+    // Only one conversation slot left: prioritize the newest non-system message.
+    if (environmentMessage) clearMessageCacheControl(environmentMessage);
+    if (finalIndex >= 0) setCacheBreakpoint(messages[finalIndex]!);
+    return;
+  }
+
   if (userIndexes.length >= 3) {
-    // Claude permits four cache breakpoints. Its two system-prompt markers
-    // consume half of them, so once a prior queried user exists, move the
-    // native environment marker to that exact previous query boundary. This
-    // avoids relying on automatic lookback (notably unreliable with images).
+    // Once a prior queried user exists, move the leading environment marker to that exact
+    // previous query boundary (more reliable than automatic lookback with images).
     for (const message of messages) {
-      if (message.role === "system") message.content = withoutCacheControl(message.content);
+      if (message.role === "system") clearMessageCacheControl(message);
     }
     setCacheBreakpoint(messages[userIndexes.at(-2)!]!);
   }
 
-  // The final breakpoint goes on the newest non-system message. A date reminder
-  // after it moves to the new end on the next turn, so a breakpoint on it would
-  // cache a prefix that the next turn cannot read.
-  const finalIndex = messages.findLastIndex((message) => message.role !== "system");
+  // The final breakpoint goes on the newest non-system message. A date reminder or effort
+  // marker after it sits past the final breakpoint so the prefix stays reusable.
   for (const message of messages.slice(finalIndex + 1)) {
-    message.content = withoutCacheControl(message.content);
+    clearMessageCacheControl(message);
   }
-
-  if (finalIndex >= 0) {
-    setCacheBreakpoint(messages[finalIndex]!);
-  }
+  if (finalIndex >= 0) setCacheBreakpoint(messages[finalIndex]!);
 }
 
 type ContentBlock = Record<string, unknown>;
@@ -893,6 +1023,10 @@ function restoreCanonicalUserContent(messages: NativeRequestMessage[], frames: N
       `Claude Code request has ${answers} answers where Pi's history has ${frames.length - canonical.length}`,
     );
   }
+  const nonSystem = messages.filter((message) => message.role !== "system");
+  if (nonSystem.length !== frames.length || nonSystem.some((message, idx) => message.role !== frames[idx]!.message.role)) {
+    throw new Error("Claude Code request role order does not match Pi's history");
+  }
   native.forEach((message, index) => {
     const wire = Array.isArray(message.content)
       ? message.content
@@ -934,19 +1068,41 @@ function messagesFromPi(messages: NativeRequestMessage[], frames: NativeFrame[])
   ];
 }
 
+interface EffortInjection {
+  beforeAssistant: number | null;
+  effort: Effort;
+}
+
 function injectNativeSystemMessages(
   messages: NativeRequestMessage[],
   injections: NativeSystemInjection[],
+  effortInjections: EffortInjection[] = [],
 ): NativeRequestMessage[] {
-  const byAssistant = new Map<number, NativeRequestMessage[]>();
-  const trailing: NativeRequestMessage[] = [];
+  const nativeByAssistant = new Map<number, NativeRequestMessage[]>();
+  const nativeTrailing: NativeRequestMessage[] = [];
   for (const injection of injections) {
-    const message = { role: "system", content: structuredClone(injection.content) };
-    if (injection.beforeAssistant === null) trailing.push(message);
+    const message: NativeRequestMessage = { role: "system", content: structuredClone(injection.content) };
+    if (injection.beforeAssistant === null) nativeTrailing.push(message);
     else {
-      const pending = byAssistant.get(injection.beforeAssistant) ?? [];
+      const pending = nativeByAssistant.get(injection.beforeAssistant) ?? [];
       pending.push(message);
-      byAssistant.set(injection.beforeAssistant, pending);
+      nativeByAssistant.set(injection.beforeAssistant, pending);
+    }
+  }
+
+  const effortByAssistant = new Map<number, NativeRequestMessage[]>();
+  const effortTrailing: NativeRequestMessage[] = [];
+  for (const injection of effortInjections) {
+    const message: NativeRequestMessage = {
+      role: "system",
+      content: [],
+      output_config: { effort: injection.effort },
+    };
+    if (injection.beforeAssistant === null) effortTrailing.push(message);
+    else {
+      const pending = effortByAssistant.get(injection.beforeAssistant) ?? [];
+      pending.push(message);
+      effortByAssistant.set(injection.beforeAssistant, pending);
     }
   }
 
@@ -954,14 +1110,18 @@ function injectNativeSystemMessages(
   let assistantOrdinal = 0;
   for (const message of messages) {
     if (message.role === "assistant") {
-      output.push(...(byAssistant.get(assistantOrdinal) ?? []));
-      byAssistant.delete(assistantOrdinal);
+      output.push(...(nativeByAssistant.get(assistantOrdinal) ?? []));
+      nativeByAssistant.delete(assistantOrdinal);
+      output.push(...(effortByAssistant.get(assistantOrdinal) ?? []));
+      effortByAssistant.delete(assistantOrdinal);
       assistantOrdinal += 1;
     }
     output.push(message);
   }
-  if (byAssistant.size > 0) throw new Error("Claude Code request lost an assistant boundary needed by system history");
-  output.push(...trailing);
+  if (nativeByAssistant.size > 0 || effortByAssistant.size > 0) {
+    throw new Error("Claude Code request lost an assistant boundary needed by system history");
+  }
+  output.push(...nativeTrailing, ...effortTrailing);
   return output;
 }
 
@@ -1004,7 +1164,7 @@ function withoutRepeatedSystemMessages(messages: NativeRequestMessage[]): Native
   const leadingText = leadingSystemText(messages);
 
   return messages.filter((message, index) => {
-    if (index < leadingEnd || message.role !== "system") {
+    if (index < leadingEnd || message.role !== "system" || message.output_config !== undefined) {
       return true;
     }
 
@@ -1049,7 +1209,7 @@ function withDateReminderAtEnd(messages: NativeRequestMessage[]): NativeRequestM
       return [message];
     }
 
-    return rest.length ? [{ ...message, content: rest }] : [];
+    return rest.length || message.output_config !== undefined ? [{ ...message, content: rest }] : [];
   });
 
   const newest = dates.at(-1);
@@ -1061,21 +1221,63 @@ function withDateReminderAtEnd(messages: NativeRequestMessage[]): NativeRequestM
   return [...output, { role: "system", content: newest }];
 }
 
+export interface RewriteRequestOptions {
+  replay?: ReplayPlan;
+  thinking?: TurnThinking;
+  nativeSystemInjections?: NativeSystemInjection[];
+  onRebuild?: (reason: string) => void;
+}
+
+export interface RewrittenRequest {
+  body: Buffer;
+  addBetas: string[];
+  wire: WireState;
+}
+
+const DEFAULT_REPLAY: ReplayPlan = { levels: [], toolsOnly: false, lastDisabled: false };
+const DEFAULT_THINKING: TurnThinking = { plan: { kind: "unmanaged", adaptive: false }, deferred: false };
+
 /**
- * Give Claude Code's request Pi's history. One that doesn't line up with it is refused; with `onRebuild` its messages
+ * Give Claude Code's request Pi's history and own its reasoning effort on the exact bytes forwarded
+ * to Anthropic. One that doesn't line up with Pi's history is refused; with `onRebuild` its messages
  * are built from Pi's history alone instead, and that is told why, so that no history ends a conversation for good.
  */
 export function rewriteInitialRequest(
   body: Buffer,
   frames: NativeFrame[],
-  initialSystemMessages: unknown[] | undefined,
-  nativeSystemInjections?: NativeSystemInjection[],
-  onRebuild?: (reason: string) => void,
-): Buffer {
-  const payload = JSON.parse(body.toString("utf8")) as {
-    messages?: NativeRequestMessage[];
-    system?: unknown;
-  };
+  options: RewriteRequestOptions = {},
+  incomingBetas: readonly string[] = [],
+): RewrittenRequest {
+  const replay = options.replay ?? DEFAULT_REPLAY;
+  const thinking = options.thinking ?? DEFAULT_THINKING;
+  const payload = JSON.parse(body.toString("utf8")) as AnthropicRequestPayload;
+  const rawMessages = Array.isArray(payload.messages) ? payload.messages : [];
+
+  // Step 1: Inspect raw CLI controls before alignment/splice. Fail closed on malformed/non-system effort.
+  let rawCliSystemEffort = false;
+  for (const [index, message] of rawMessages.entries()) {
+    const effort = readConfigEffort(message.output_config, `messages[${index}]`);
+    if (effort !== undefined) {
+      if (message.role !== "system") {
+        throw new Error(`Claude Code request has output_config.effort on non-system messages[${index}]`);
+      }
+      rawCliSystemEffort = true;
+    }
+  }
+  readConfigEffort(payload.output_config, "top-level output_config");
+
+  const rawAdaptive = isBlock(payload.thinking) && payload.thinking.type === "adaptive";
+  let plan: ThinkingPlan = thinking.plan;
+  if (plan.kind === "unmanaged" && plan.candidate !== undefined && rawCliSystemEffort && (plan.adaptive || rawAdaptive)) {
+    plan = { kind: "effort", target: plan.candidate, base: "low", adaptive: true, markers: true };
+  }
+  const markerMode =
+    plan.kind === "effort" &&
+    !thinking.topLevelOnly &&
+    (plan.adaptive || rawAdaptive) &&
+    (plan.markers || rawCliSystemEffort);
+
+  // Step 2: Restore canonical user content (or rebuild from Pi's history on cold process fallback).
   let messages = payload.messages;
   let rebuilt = false;
   try {
@@ -1089,30 +1291,196 @@ export function rewriteInitialRequest(
     }
     restoreCanonicalUserContent(messages!, frames);
   } catch (error) {
-    if (!onRebuild) throw error;
-    onRebuild(error instanceof Error ? error.message : String(error));
+    if (!options.onRebuild) throw error;
+    options.onRebuild(error instanceof Error ? error.message : String(error));
     messages = messagesFromPi(messages ?? [], frames);
     rebuilt = true;
   }
 
-  if (initialSystemMessages?.length && messages) {
-    let systemEnd = 1;
-    while (messages[systemEnd]?.role === "system") systemEnd += 1;
-    messages.splice(1, systemEnd - 1, ...(structuredClone(initialSystemMessages) as NativeRequestMessage[]));
-  }
-  if (messages) {
-    messages = withDateReminderAtEnd(withoutRepeatedSystemMessages(messages));
-    payload.messages = messages;
+  const hasStoredSnapshot = replay.initialSystemMessages !== undefined;
+  const freshFirstTurn = !hasStoredSnapshot && replay.levels.length === 0;
+  const rawLeadingEnd = leadingSystemEnd(messages!);
+
+  // Strip live CLI effort overrides outside the leading block; keep the leading effort slot only on
+  // a fresh first turn in marker mode so Step 3 can update it in place.
+  const keepLeadingCliEffort = markerMode && freshFirstTurn;
+  let leading: NativeRequestMessage[];
+  if (hasStoredSnapshot) {
+    leading = structuredClone(replay.initialSystemMessages) as NativeRequestMessage[];
+    for (const [index, message] of leading.entries()) {
+      readConfigEffort(message.output_config, `initialSystemMessages[${index}]`);
+    }
+  } else {
+    leading = messages!
+      .slice(1, rawLeadingEnd)
+      .flatMap((message) => (keepLeadingCliEffort ? [message] : stripEffortFromMessage(message)));
   }
 
-  if (nativeSystemInjections) {
-    messages = injectNativeSystemMessages(messages!, nativeSystemInjections);
-    payload.messages = messages;
-    normalizeLeadingSystemCache(payload.system);
-  }
-  if (initialSystemMessages?.length || nativeSystemInjections || rebuilt) setReplayCacheBreakpoints(messages!);
+  const rest = messages!.slice(rawLeadingEnd).flatMap(stripEffortFromMessage);
+  messages = [messages![0]!, ...leading, ...rest];
+  messages = withDateReminderAtEnd(withoutRepeatedSystemMessages(messages));
+  payload.messages = messages;
 
-  return Buffer.from(JSON.stringify(payload));
+  // Step 3: Apply thinking/effort mode to top-level payload and (on Turn 1 only) leading block.
+  const currentLeadingEnd = leadingSystemEnd(messages);
+  if (markerMode && plan.kind === "effort") {
+    payload.output_config = { ...(isBlock(payload.output_config) ? payload.output_config : {}), effort: plan.base };
+    const existingThinking = isBlock(payload.thinking) ? payload.thinking : {};
+    const existingBinding = isBlock(existingThinking.block_binding) ? existingThinking.block_binding : {};
+    payload.thinking = {
+      ...existingThinking,
+      type: "adaptive",
+      display: typeof existingThinking.display === "string" ? existingThinking.display : "summarized",
+      block_binding: { ...existingBinding, prefix_mismatch_behavior: "drop_block" },
+    };
+
+    if (freshFirstTurn) {
+      let lastEffortIdx = -1;
+      for (let idx = 1; idx < currentLeadingEnd; idx += 1) {
+        if (readConfigEffort(messages[idx]!.output_config, `messages[${idx}]`) !== undefined) lastEffortIdx = idx;
+      }
+      if (lastEffortIdx >= 0) {
+        const targetMsg = messages[lastEffortIdx]!;
+        targetMsg.output_config = {
+          ...(isBlock(targetMsg.output_config) ? targetMsg.output_config : {}),
+          effort: plan.target,
+        };
+        const updatedLeading = messages
+          .slice(1, currentLeadingEnd)
+          .flatMap((message, offset) => (offset + 1 === lastEffortIdx ? [message] : stripEffortFromMessage(message)));
+        messages.splice(1, currentLeadingEnd - 1, ...updatedLeading);
+      }
+    }
+  } else if (plan.kind === "effort") {
+    // Top-level-only effort mode: strip every per-message effort (including from restored snapshot copy).
+    messages = messages.flatMap(stripEffortFromMessage);
+    payload.messages = messages;
+    payload.output_config = { ...(isBlock(payload.output_config) ? payload.output_config : {}), effort: plan.target };
+    if (plan.adaptive) {
+      const existingThinking = isBlock(payload.thinking) ? payload.thinking : {};
+      const { block_binding: _binding, ...cleanThinking } = existingThinking;
+      payload.thinking = {
+        ...cleanThinking,
+        type: "adaptive",
+        display: typeof cleanThinking.display === "string" ? cleanThinking.display : "summarized",
+      };
+    }
+  } else if (plan.kind === "disabled") {
+    // Disabled thinking (I7): remove effort at both scopes and remove block_binding.
+    messages = messages.flatMap(stripEffortFromMessage);
+    payload.messages = messages;
+    stripEffortFromRecord(payload);
+    payload.thinking = { type: "disabled" };
+    payload.context_management = { edits: [] };
+  } else {
+    // Unmanaged / non-effort route (I7): remove effort controls and binding, leave CLI thinking intact.
+    messages = messages.flatMap(stripEffortFromMessage);
+    payload.messages = messages;
+    stripEffortFromRecord(payload);
+    if (isBlock(payload.thinking) && "block_binding" in payload.thinking) {
+      const { block_binding: _binding, ...cleanThinking } = payload.thinking;
+      payload.thinking = cleanThinking;
+    }
+  }
+
+  // Step 4: Snapshot the rewritten leading block before Pi injections, effort markers, or cache marks.
+  const finalLeadingEnd = leadingSystemEnd(messages);
+  const environmentMessage = finalLeadingEnd > 1 ? messages[1] : undefined;
+  const freshSnapshot = structuredClone(messages.slice(1, finalLeadingEnd));
+  const persistedSnapshot = hasStoredSnapshot
+    ? (structuredClone(replay.initialSystemMessages) as unknown[])
+    : freshSnapshot;
+
+  // Step 5: Regenerate sparse per-message effort transitions from surviving answers + current target.
+  // Anthropic only activates per-message effort at user turns with new input (never after a
+  // tool_result-only message), so group consecutive tool-loop assistants under their turn's
+  // new-user-input boundary.
+  const effortInjections: EffortInjection[] = [];
+  if (markerMode && plan.kind === "effort") {
+    const groups: Array<{ boundary: number | null; level?: Effort }> = [];
+    let currentGroup: { boundary: number | null; level?: Effort } | undefined;
+    let seenNewInput = false;
+    let assistantOrdinal = 0;
+    for (const message of messages) {
+      if (message.role === "user") {
+        if (hasNewUserInput(message)) seenNewInput = true;
+      } else if (message.role === "assistant") {
+        if (seenNewInput || !currentGroup) {
+          currentGroup = { boundary: seenNewInput ? assistantOrdinal : null };
+          groups.push(currentGroup);
+          seenNewInput = false;
+        }
+        const level = replay.levels[assistantOrdinal];
+        if (level !== undefined) currentGroup.level = level;
+        assistantOrdinal += 1;
+      }
+    }
+
+    let activeMarker: Effort | undefined = lastLeadingEffort(messages.slice(1, finalLeadingEnd)) ?? plan.base;
+    for (const group of groups) {
+      if (group.boundary !== null && group.level !== undefined && group.level !== activeMarker) {
+        effortInjections.push({ beforeAssistant: group.boundary, effort: group.level });
+        activeMarker = group.level;
+      }
+    }
+    const lastNonSystem = messages.findLast((message) => message.role !== "system");
+    if (plan.target !== activeMarker && hasNewUserInput(lastNonSystem)) {
+      effortInjections.push({ beforeAssistant: null, effort: plan.target });
+    }
+  }
+
+  // Step 6: Merge native tool/system injections (first) and effort markers (second) in one walk.
+  if (options.nativeSystemInjections || effortInjections.length > 0) {
+    messages = injectNativeSystemMessages(messages, options.nativeSystemInjections ?? [], effortInjections);
+    payload.messages = messages;
+    if (options.nativeSystemInjections) normalizeLeadingSystemCache(payload.system);
+  }
+
+  // Step 7: Place conversation breakpoints and enforce Anthropic's 4-breakpoint budget.
+  if (hasStoredSnapshot || options.nativeSystemInjections || rebuilt || markerMode || effortInjections.length > 0) {
+    setReplayCacheBreakpoints(payload, environmentMessage);
+  }
+
+  // Step 8: Independently fold the completed outgoing payload and assert wire invariants I1 & I7.
+  const effective = foldEffectiveEffort(payload);
+  if (plan.kind === "effort") {
+    if (effective !== plan.target) {
+      throw new Error(
+        `Claude Code request effort fold (${effective ?? "none"}) did not match target (${plan.target})`,
+      );
+    }
+  } else {
+    if (effective !== undefined) {
+      throw new Error(`Claude Code ${plan.kind} request retained unexpected effort (${effective})`);
+    }
+    for (const [index, message] of (payload.messages ?? []).entries()) {
+      if (readConfigEffort(message.output_config, `messages[${index}]`) !== undefined) {
+        throw new Error(`Claude Code ${plan.kind} request retained per-message effort at messages[${index}]`);
+      }
+    }
+  }
+
+  const addBetas: string[] = [];
+  if (markerMode) {
+    const hasEffortBeta =
+      incomingBetas.includes(CLI_PER_TURN_CONTROL_BETA) || incomingBetas.includes(PUBLIC_EFFORT_MARKERS_BETA);
+    if (!hasEffortBeta) addBetas.push(PUBLIC_EFFORT_MARKERS_BETA);
+    addBetas.push(THINKING_BINDING_BETA);
+  }
+
+  const wire: WireState = {
+    initialSystemMessages: persistedSnapshot,
+    ...(effective !== undefined && { effective }),
+    ...(plan.kind === "disabled" && { disabled: true as const }),
+    mode: markerMode ? "marker" : plan.kind === "effort" ? "top" : plan.kind,
+    ...(thinking.deferred && { deferred: true as const }),
+  };
+
+  return {
+    body: Buffer.from(JSON.stringify(payload)),
+    addBetas,
+    wire,
+  };
 }
 
 const CLAUDE_PROCESS_MAX_AGE_MS = 5 * 60 * 1_000;
@@ -1376,18 +1744,25 @@ class ClaudeProcess {
     };
     let rewriteFailure: string | undefined;
     let rebuilt: string | undefined;
-    const transform = (asked: boolean) => (body: Buffer) => {
+    let wire: WireState | undefined;
+    const transform = (asked: boolean) => (body: Buffer, incomingBetas: readonly string[]) => {
       try {
         // An old Claude Code asks while it only takes the history. That answer would be paid for and thrown away.
         if (!asked) throw new Error("Claude Code sent a request before it had the whole history");
-        return rewriteInitialRequest(
+        const rewritten = rewriteInitialRequest(
           body,
           input.frames,
-          input.initialSystemMessages,
-          input.nativeSystemInjections,
-          // A warm process is refused: a fresh one, which replays Pi's history, is tried first.
-          continuation ? undefined : (reason) => (rebuilt = reason),
+          {
+            replay: input.replay,
+            thinking: input.thinking,
+            nativeSystemInjections: input.nativeSystemInjections,
+            // A warm process is refused: a fresh one, which replays Pi's history, is tried first.
+            onRebuild: continuation ? undefined : (reason) => (rebuilt = reason),
+          },
+          incomingBetas,
         );
+        wire = rewritten.wire;
+        return { body: rewritten.body, addBetas: rewritten.addBetas };
       } catch (error) {
         this.refused = true;
         rewriteFailure = error instanceof Error ? error.message : String(error);
@@ -1527,8 +1902,7 @@ class ClaudeProcess {
           requestId: this.relay.requestId,
           ...(rebuilt !== undefined && { rebuilt }),
         },
-        initialSystemMessages:
-          input.initialSystemMessages ?? deriveInitialSystemMessages(this.relay.originalRequestBody),
+        ...(this.relay.used && wire !== undefined && { wire }),
         rateLimit,
       };
     } catch (error) {

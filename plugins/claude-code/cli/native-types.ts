@@ -2,6 +2,64 @@ import type { RateLimitInfo } from "./billing.ts";
 
 export type JsonRecord = Record<string, unknown>;
 
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORT_LEVELS)[number];
+
+export function isEffort(value: unknown): value is Effort {
+  return typeof value === "string" && (EFFORT_LEVELS as readonly string[]).includes(value);
+}
+
+/** Last valid per-message effort in a leading system message array, if any. */
+export function lastLeadingEffort(messages: unknown[] | undefined): Effort | undefined {
+  if (!Array.isArray(messages)) return undefined;
+  let found: Effort | undefined;
+  for (const item of messages) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    if (record.role !== "system") continue;
+    const config = record.output_config;
+    if (config && typeof config === "object" && !Array.isArray(config)) {
+      const effort = (config as Record<string, unknown>).effort;
+      if (isEffort(effort)) found = effort;
+    }
+  }
+  return found;
+}
+
+export type ThinkingPlan =
+  | { kind: "disabled" }
+  | { kind: "unmanaged"; adaptive: boolean; candidate?: Effort }
+  | { kind: "effort"; target: Effort; base: Effort; adaptive: boolean; markers: boolean };
+
+export interface ReplayPlan {
+  /** Observed leading system messages (`[]` means observed empty; `undefined` means not observed). */
+  initialSystemMessages?: unknown[];
+  /** One effective effort slot per visible prepared assistant frame (`undefined` = unknown). */
+  levels: Array<Effort | undefined>;
+  /** True when the final canonical user frame holds only `tool_result` blocks (no new user input). */
+  toolsOnly: boolean;
+  /** True when the current tool-result chain started without any leading or prior per-message effort. */
+  topLevelOnlyChain?: boolean;
+  /** True when the immediately preceding visible assistant was measured with thinking disabled. */
+  lastDisabled: boolean;
+}
+
+export interface TurnThinking {
+  plan: ThinkingPlan;
+  requested?: Effort | "off";
+  deferred: boolean;
+  /** True when a pure tool-result turn has no known prior effort/marker and must use top-level only. */
+  topLevelOnly?: boolean;
+}
+
+export interface WireState {
+  initialSystemMessages: unknown[];
+  effective?: Effort;
+  disabled?: true;
+  mode: "marker" | "top" | "disabled" | "unmanaged";
+  deferred?: true;
+}
+
 export interface NativeUsage extends JsonRecord {
   input_tokens: number;
   output_tokens: number;
@@ -25,6 +83,8 @@ export interface NativeMessage extends JsonRecord {
   usage?: NativeUsage;
   stop_reason?: string | null;
   stop_sequence?: string | null;
+  /** Transformations Anthropic applied to input thinking blocks (e.g. `thinking_dropped`). */
+  input_transformations?: JsonRecord[];
 }
 
 export type NativeContentBlock =
@@ -84,6 +144,7 @@ export type AnthropicStreamEvent =
       type: "message_delta";
       delta: { stop_reason?: string | null; stop_sequence?: string | null; [key: string]: unknown };
       usage?: Partial<NativeUsage>;
+      input_transformations?: JsonRecord[];
     }
   | { type: "message_stop" }
   | { type: "error"; error?: { type?: string; message?: string } };
